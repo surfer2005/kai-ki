@@ -68,7 +68,7 @@ class Arbeiter(threading.Thread):
         letztes_hallo = 0.0
         while not self.halt.is_set():
             try:
-                if time.time() - letztes_hallo > 60:
+                if time.time() - letztes_hallo > 30:      # liefert auch, wie viele Aufträge in KAI warten (Aktivität)
                     self.kai.hallo(MODELLE[self.engine.modell_key]["name"], "bereit"); letztes_hallo = time.time()
                 self.status("bereit")
                 a = self.kai.auftrag()
@@ -148,7 +148,7 @@ class Arbeiter(threading.Thread):
         kai = kai or self.kai
         self.status("chattet")
         frage = next((str(m.get("content") or "") for m in reversed(a.get("nachrichten") or []) if m.get("role") == "user"), "")
-        self.begonnen({"id": a["id"], "art": "chat", "text": frage[:80]})
+        self.begonnen({"id": a["id"], "art": "chat", "text": frage[:80], "modell": self.engine.modell_key})
         beginn, letzt, weiter, stand = time.time(), [0.0], [True], {}
 
         def zaehler(live: dict) -> None:
@@ -167,7 +167,7 @@ class Arbeiter(threading.Thread):
             if weiter[0]:
                 kai.ergebnis(a["id"], text=text, dauer_ms=dauer, tokens_ein=ein, tokens_aus=aus)
             self.erledigt({"id": a["id"], "dauer_s": dauer / 1000, "ok": True, "tokens": ein + aus, "tokens_ein": ein, "tokens_aus": aus,
-                           "art": "chat", "gestoppt": not weiter[0], "je_s": stand.get("je_s")})
+                           "art": "chat", "gestoppt": not weiter[0], "je_s": stand.get("je_s"), "modell": self.engine.modell_key})
         except KaiFehler:
             raise
         except Exception as e:  # noqa: BLE001 — Fehler an KAI melden, dort steht er im Chat
@@ -176,7 +176,7 @@ class Arbeiter(threading.Thread):
 
     def bearbeiten(self, a: dict) -> None:
         self.status("arbeitet")
-        self.begonnen({"id": a["id"], "art": "lesen", "text": "Seite lesen"})
+        self.begonnen({"id": a["id"], "art": "lesen", "text": "Seite lesen", "modell": self.engine.modell_key})
         beginn, stand = time.time(), {}
 
         def zaehler(live: dict) -> None:
@@ -192,7 +192,7 @@ class Arbeiter(threading.Thread):
             dauer = int((time.time() - beginn) * 1000)
             self.kai.ergebnis(a["id"], text=text, dauer_ms=dauer, tokens_ein=ein, tokens_aus=aus)
             self.erledigt({"id": a["id"], "dauer_s": dauer / 1000, "ok": True, "tokens": ein + aus, "tokens_ein": ein, "tokens_aus": aus, "art": "lesen",
-                           "je_s": stand.get("je_s")})
+                           "je_s": stand.get("je_s"), "modell": self.engine.modell_key})
         except KaiFehler:
             raise
         except Exception as e:  # noqa: BLE001 — Fehler an KAI melden, dort steht er beim Lieferschein

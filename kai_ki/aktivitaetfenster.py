@@ -2,16 +2,22 @@
 und Tokens (bleiben nach einem Neustart), darunter die Meldungen der App.
 0.1.30 (Peter 02.12.: „wie viel Tokens benötigt werden, live sieht man nicht mehr … vielleicht oben Reiter Erledigt, Token, und oben
 die Summe ist auch nicht da“): „Läuft gerade“ zählt die Tokens live mit, Reiter Erledigt · Tokens · Meldungen; „Tokens“ zeigt die
-Summen je Tag und je Art; die Kacheln oben zeigen auch den gesprochenen Ton (Sprechen rechnet ohne Tokens)."""
+Summen je Tag und je Art; die Kacheln oben zeigen auch den gesprochenen Ton (Sprechen rechnet ohne Tokens).
+0.1.31 (Peter 02.12.: „bau 1–6 noch mit ein“): Füllstand der Frage als Balken, Kästen Arbeitsspeicher (mit den geladenen Modellen),
+Strom und Wärme, Verbindung zu KAI (letzter Kontakt, wartende Aufträge); Tempo gelb, wenn deutlich langsamer als üblich."""
+import html
 import time
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import (QAbstractItemView, QFrame, QGridLayout, QGroupBox, QHeaderView, QLabel, QListWidget, QTableWidget,
-                               QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import (QAbstractItemView, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QListWidget,
+                               QProgressBar, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
 
 from . import modelle
-from .aktivitaet import ART_NAME, KONTEXT, dauer_text, live_text, tag_text, token_uebersicht, zahl, zeit_text
-from .aussehen import ton
+from .aktivitaet import (ART_NAME, KONTEXT, dauer_text, langsam, live_text, tag_text, tempo_markierungen, token_uebersicht,
+                         ueblich_tempo, zahl, zeit_text)
+from .aussehen import farbe, ton
+from .rechner import DRUCK_TEXT, WAERME_TEXT, gb, seit_text
 
 SPALTEN = ["Wann", "Von", "Art", "Dauer", "Tokens hinein", "Tokens heraus", "Tokens/s", "    Ergebnis"]
 TAG_SPALTEN = ["Tag", "Aufträge", "Tokens hinein", "Tokens heraus", "Ø hinein", "Ø heraus", "Rechenzeit", "Tokens/s"]
@@ -65,13 +71,34 @@ def ergebnis_text(e: dict) -> str:
 
 
 class AktivitaetFenster(QWidget):
-    def __init__(self, protokoll, lader, stand_holen):
+    def __init__(self, protokoll, lader, stand_holen, mac_holen=lambda: {}, verbindungen_holen=lambda: []):
         super().__init__()
         self.protokoll, self.lader, self.stand_holen = protokoll, lader, stand_holen
+        self.mac_holen, self.verbindungen_holen = mac_holen, verbindungen_holen
         lay = QVBoxLayout(self); lay.setContentsMargins(0, 0, 0, 0); lay.setSpacing(10)
-        g1 = QGroupBox("Läuft gerade"); v1 = QVBoxLayout(g1)
-        self.laeuft = QLabel(""); self.laeuft.setWordWrap(True); self.laeuft.setTextFormat(Qt.RichText); v1.addWidget(self.laeuft)
+        g1 = QGroupBox("Läuft gerade"); self.laufend_lay = QVBoxLayout(g1); self.laufend_lay.setSpacing(8)
+        self.laeuft = QLabel(""); self.laeuft.setWordWrap(True); self.laeuft.setTextFormat(Qt.RichText); self.laufend_lay.addWidget(self.laeuft)
+        self._zeilen: dict[str, tuple] = {}         # Schlüssel → (Widget, Text, Balken) je laufendem Auftrag
         lay.addWidget(g1)
+        # Dieser Mac: Arbeitsspeicher · Strom und Wärme · Verbindung zu KAI (0.1.31)
+        mac = QWidget(); gm = QGridLayout(mac); gm.setContentsMargins(0, 0, 0, 0); gm.setHorizontalSpacing(10)
+        self.speicher_text, self.speicher_balken, self.speicher_info, self.geladen_text = QLabel(""), QProgressBar(), QLabel(""), QLabel("")
+        self.speicher_text.setObjectName("kennzahl"); self.speicher_balken.setRange(0, 1000); self.speicher_balken.setTextVisible(False)
+        self.speicher_balken.setFixedHeight(10)
+        for w in (self.speicher_info, self.geladen_text):
+            w.setWordWrap(True); w.setTextFormat(Qt.RichText)
+        self.strom_text, self.verbindung_text = QLabel(""), QLabel("")
+        for w in (self.strom_text, self.verbindung_text):
+            w.setWordWrap(True); w.setTextFormat(Qt.RichText)
+        for i, (titel, teile) in enumerate((("Arbeitsspeicher", (self.speicher_text, self.speicher_balken, self.speicher_info, self.geladen_text)),
+                                            ("Strom und Wärme", (self.strom_text,)), ("Verbindung zu KAI", (self.verbindung_text,)))):
+            box = QFrame(); box.setObjectName("kachel"); bv = QVBoxLayout(box); bv.setSpacing(4); bv.setContentsMargins(14, 10, 14, 12)
+            k = QLabel(titel); k.setObjectName("gruppenkopf"); bv.addWidget(k)
+            for t in teile:
+                bv.addWidget(t)
+            bv.addStretch(1); gm.addWidget(box, 0, i)
+        gm.setColumnStretch(0, 3); gm.setColumnStretch(1, 2); gm.setColumnStretch(2, 3)
+        lay.addWidget(mac)
         zahlen = QWidget(); gz = QGridLayout(zahlen); gz.setContentsMargins(0, 0, 0, 0); gz.setHorizontalSpacing(10)
         self.kennzahlen = {}
         for i, (k, text) in enumerate(KACHELN):
@@ -116,17 +143,110 @@ class AktivitaetFenster(QWidget):
         while self.meldungen.count() > 100:
             self.meldungen.takeItem(self.meldungen.count() - 1)
 
-    def auffrischen(self):
-        zeilen = []
-        for e in list(self.protokoll.laufend.values()):
-            text = f" — „{e['text']}“" if e.get("text") else ""
-            tokens = live_text(e.get("live"))
-            zeilen.append(f"● <b>{e['von']}</b> · {ART_NAME.get(e['art'], e['art'])}{text} · seit {int(time.time() - e['seit'])} s"
-                          + (f"<br>&nbsp;&nbsp;&nbsp;{tokens}" if tokens else ""))
+    def _zeile(self, schluessel: str) -> tuple:
+        if schluessel not in self._zeilen:
+            w = QWidget(); v = QVBoxLayout(w); v.setContentsMargins(0, 0, 0, 0); v.setSpacing(3)
+            t = QLabel(""); t.setWordWrap(True); t.setTextFormat(Qt.RichText); v.addWidget(t)
+            zb = QWidget(); hb = QHBoxLayout(zb); hb.setContentsMargins(14, 0, 0, 0); hb.setSpacing(8)
+            b = QProgressBar(); b.setRange(0, KONTEXT); b.setTextVisible(False); b.setFixedHeight(8); b.setMaximumWidth(320)
+            bt = QLabel(""); ton(bt, "leise"); hb.addWidget(b, 1); hb.addWidget(bt); hb.addStretch(1)
+            v.addWidget(zb); self.laufend_lay.addWidget(w)
+            self._zeilen[schluessel] = (w, t, b, bt, zb)
+        return self._zeilen[schluessel]
+
+    def laufend_zeigen(self):
+        da = set()
+        for k, e in list(self.protokoll.laufend.items()):
+            da.add(k); w, t, b, bt, zb = self._zeile(k)
+            frage = f" — „{html.escape(e['text'])}“" if e.get("text") else ""
+            live = e.get("live") or {}
+            zeile = f"● <b>{html.escape(e['von'])}</b> · {ART_NAME.get(e['art'], e['art'])}{frage} · seit {int(time.time() - e['seit'])} s"
+            tokens = live_text(live)
+            if tokens:
+                u = ueblich_tempo(self.protokoll.erledigt, e.get("art"), e.get("modell"))
+                if (live.get("aus") or 0) >= 30 and langsam(live.get("je_s"), u):
+                    tokens += f" <span style='color:{farbe('gelb')}'>— langsamer als üblich ({u:.1f})</span>".replace(".", ",", 1)
+                zeile += f"<br>&nbsp;&nbsp;&nbsp;{tokens}"
+            t.setText(zeile)
+            belegt = (live.get("ein") or 0) + (live.get("aus") or 0)
+            zb.setVisible(belegt > 0)
+            if belegt:
+                anteil = belegt / KONTEXT
+                b.setValue(min(belegt, KONTEXT)); ton(b, "rot" if anteil > 0.9 else ("gelb" if anteil > 0.75 else "gruen"))
+                bt.setText(f"Frage {zahl(belegt)} von {zahl(KONTEXT)} Tokens ({anteil * 100:.0f} %)")
         for mid, st in list(self.lader.stand.items()):
+            k = f"laden:{mid}"; da.add(k); w, t, b, bt, zb = self._zeile(k)
             name = (modelle.eintrag(mid) or {}).get("name", mid)
-            zeilen.append(f"● {name} — {'wartet' if st.get('wartet') else st.get('text') or 'lädt …'}")
-        self.laeuft.setText("<br>".join(zeilen) if zeilen else f"Nichts — {self.stand_holen()}")
+            t.setText(f"● {html.escape(name)} — {html.escape('wartet' if st.get('wartet') else st.get('text') or 'lädt …')}")
+            zb.setVisible(False)
+        for k in [k for k in self._zeilen if k not in da]:
+            w = self._zeilen.pop(k)[0]; self.laufend_lay.removeWidget(w); w.deleteLater()
+        self.laeuft.setVisible(not da)
+        self.laeuft.setText(f"Nichts — {html.escape(self.stand_holen())}")
+
+    def mac_zeigen(self):
+        m = self.mac_holen() or {}
+        g, b = m.get("gesamt"), m.get("belegt")
+        if g and b:
+            d = m.get("druck")
+            self.speicher_text.setText(f"{gb(b)} von {gb(g)}")
+            self.speicher_balken.setValue(int(1000 * min(b, g) / g)); self.speicher_balken.setVisible(True)
+            ton(self.speicher_balken, "rot" if d == 4 else ("gelb" if d == 2 else "gruen"))
+            druck = DRUCK_TEXT.get(d, "unbekannt")
+            if d in (2, 4):
+                druck = f"<span style='color:{farbe('rot' if d == 4 else 'gelb')}'>{druck} – der Mac lagert aus, alles wird langsamer</span>"
+            swap = f" · ausgelagert {gb(m['swap'])}" if m.get("swap") else ""
+            self.speicher_info.setText(f"Speicherdruck {druck}{swap}")
+        else:
+            self.speicher_text.setText("—"); self.speicher_balken.setVisible(False)
+            self.speicher_info.setText("Wird gemessen, solange diese Seite offen ist (nur auf dem Mac).")
+        pro = m.get("prozesse") or {}
+        zeilen = []
+        for x in m.get("geladen") or []:
+            p = pro.get(x["pid"]) or {}
+            teile = [f"<b>{html.escape(x['name'])}</b>", html.escape(x["rolle"])]
+            if p.get("bytes"):
+                teile.append(gb(p["bytes"]))
+            if p.get("seit_s") is not None:
+                teile.append(seit_text(p["seit_s"]))
+            zeilen.append(" · ".join(teile))
+        self.geladen_text.setText("Geladen:<br>" + "<br>".join(zeilen) if zeilen else "Kein Modell im Arbeitsspeicher.")
+        st = m.get("strom") or {}
+        teile = []
+        if st.get("quelle") == "Akku":
+            teile.append(f"<span style='color:{farbe('gelb')}'>Akku {st.get('prozent') or '?'} % – rechnet langsamer, "
+                         f"Netzteil anschließen</span>")
+        elif st.get("quelle") == "Netzteil":
+            teile.append("Netzteil" + (f" · Akku {st['prozent']} %" if st.get("prozent") is not None else "")
+                         + (" (lädt)" if st.get("laedt") else ""))
+        else:
+            teile.append("Stromquelle unbekannt")
+        if st.get("sparmodus"):
+            teile.append(f"<span style='color:{farbe('gelb')}'>Stromsparmodus an – der Mac rechnet gebremst</span>")
+        w = m.get("waerme")
+        wt = WAERME_TEXT.get(w, "unbekannt")
+        if w in (2, 3):
+            wt = f"<span style='color:{farbe('rot' if w == 3 else 'gelb')}'>{wt}</span>"
+        teile.append(f"Wärme: {wt}")
+        self.strom_text.setText("<br>".join(teile))
+        zeilen = []
+        for v in self.verbindungen_holen() or []:
+            if not v.get("laeuft"):
+                zeilen.append(f"<span style='color:{farbe('leise')}'>●</span> <b>{html.escape(v['name'])}</b> – Dienst aus"); continue
+            if v.get("fehler"):
+                seit = time.strftime("%H:%M", time.localtime(v["fehler_seit"])) if v.get("fehler_seit") else ""
+                zeilen.append(f"<span style='color:{farbe('rot')}'>●</span> <b>{html.escape(v['name'])}</b> – getrennt"
+                              + (f" seit {seit}" if seit else "") + f"<br>&nbsp;&nbsp;&nbsp;{html.escape(v['fehler'][:140])}")
+                continue
+            kontakt = f"zuletzt vor {int(time.time() - v['kontakt'])} s" if v.get("kontakt") else "verbindet …"
+            offen = v.get("offen")
+            wartet = "" if offen is None else (" · nichts wartet" if offen == 0 else f" · wartet in KAI: {offen} Auftrag" + ("" if offen == 1 else "e"))
+            zeilen.append(f"<span style='color:{farbe('gruen')}'>●</span> <b>{html.escape(v['name'])}</b> – verbunden · {kontakt}{wartet}")
+        self.verbindung_text.setText("<br>".join(zeilen) if zeilen else "Noch nicht mit KAI gekoppelt (Einstellungen → Geräte).")
+
+    def auffrischen(self):
+        self.laufend_zeigen()
+        self.mac_zeigen()
         h = self.protokoll.heute()
         self.kennzahlen["anzahl"].setText(zahl(h["anzahl"])); self.kennzahlen["tokens_ein"].setText(zahl(h["tokens_ein"]))
         self.kennzahlen["tokens_aus"].setText(zahl(h["tokens_aus"])); self.kennzahlen["sekunden"].setText(dauer_text(h["sekunden"]))
@@ -145,6 +265,9 @@ class AktivitaetFenster(QWidget):
                            zahl(e["tokens_ein"]) if e.get("tokens_ein") else "—", zahl(e["tokens_aus"]) if e.get("tokens_aus") else "—",
                            tempo_text(e.get("je_s")) if e.get("tokens_aus") else "—", "    " + ergebnis_text(e)])  # Abstand zur Zahl davor
         zeilen_setzen(self.tabelle, zeilen, {3, 4, 5, 6})
+        for i, u in tempo_markierungen(daten).items():          # deutlich langsamer als die Aufträge davor → gelb
+            it = self.tabelle.item(i, 6)
+            it.setForeground(QColor(farbe("gelb"))); it.setToolTip(f"Langsamer als üblich ({u:.1f} Tokens/s)".replace(".", ","))
         self.tokens_fuellen()
 
     def tokens_fuellen(self):

@@ -40,10 +40,11 @@ class Protokoll:
                 continue
         return list(reversed(raus))              # neueste zuerst
 
-    def begonnen(self, schluessel: str, von: str, art: str, text: str = "") -> None:
+    def begonnen(self, schluessel: str, von: str, art: str, text: str = "", modell: str | None = None) -> None:
         with self._sperre:
             alt = self.laufend.get(schluessel) or {}      # Zählerstand kann vor „begonnen“ da sein (anderer Faden)
-            self.laufend[schluessel] = {"von": von, "art": art, "text": text, "seit": alt.get("seit") or time.time(), "live": alt.get("live")}
+            self.laufend[schluessel] = {"von": von, "art": art, "text": text, "seit": alt.get("seit") or time.time(), "live": alt.get("live"),
+                                        "modell": modell}
 
     def zaehlen(self, schluessel: str, live: dict) -> None:
         """Tokens eines laufenden Auftrags (aus dem Rechen-Faden): {ein, gelesen, aus, je_s}."""
@@ -56,7 +57,7 @@ class Protokoll:
         eintrag = {"zeit": datetime.now().isoformat(timespec="seconds"), "von": e.get("von") or e.get("quelle") or "",
                    "art": e.get("art") or "lesen", "ok": bool(e.get("ok")), "dauer_s": round(float(e.get("dauer_s") or 0), 1),
                    "tokens_ein": int(e.get("tokens_ein") or 0), "tokens_aus": int(e.get("tokens_aus") or 0)}
-        for k in ("id", "fehler", "gestoppt", "ton_s", "zeichen", "je_s"):
+        for k in ("id", "fehler", "gestoppt", "ton_s", "zeichen", "je_s", "modell"):
             if e.get(k) not in (None, "", False):
                 eintrag[k] = e[k] if k != "fehler" else str(e[k])[:300]
         with self._sperre:
@@ -100,6 +101,40 @@ def live_text(live: dict | None) -> str:
     if live.get("je_s"):
         teile.append(f"{live['je_s']:.1f} Tokens/s".replace(".", ","))
     return " · ".join(t for t in teile if t)
+
+
+LANGSAM = 0.7                         # Tempo unter 70 % des Üblichen → gelb (0.1.31)
+VERGLEICH = 20                        # üblich = Mittelwert (Median) der letzten 20 Aufträge gleicher Art und gleichen Modells
+
+
+def _median(werte: list[float]) -> float | None:
+    if not werte:
+        return None
+    w = sorted(werte); m = len(w) // 2
+    return w[m] if len(w) % 2 else (w[m - 1] + w[m]) / 2
+
+
+def ueblich_tempo(erledigt: list[dict], art: str, modell: str | None = None) -> float | None:
+    """Übliches Schreibtempo (Tokens/s) der letzten Aufträge dieser Art — mit gleichem Modell, wenn es bekannt ist. Erst ab drei
+    Messungen, sonst ist „üblich“ Zufall."""
+    werte = [e["je_s"] for e in erledigt if e.get("ok") and e.get("je_s") and e.get("art") == art
+             and (not modell or not e.get("modell") or e.get("modell") == modell)][:VERGLEICH]
+    return _median(werte) if len(werte) >= 3 else None
+
+
+def langsam(je_s, ueblich) -> bool:
+    return bool(je_s and ueblich and je_s < LANGSAM * ueblich)
+
+
+def tempo_markierungen(erledigt: list[dict]) -> dict[int, float]:
+    """Erledigt-Liste (neueste zuerst) → {Index: übliches Tempo} für jeden Auftrag, der deutlich langsamer war als die vor ihm."""
+    aus = {}
+    for i, e in enumerate(erledigt):
+        if e.get("ok") and e.get("je_s"):
+            u = ueblich_tempo(erledigt[i + 1:], e.get("art"), e.get("modell"))
+            if langsam(e["je_s"], u):
+                aus[i] = u
+    return aus
 
 
 def _gruppe(liste: list[dict]) -> dict:

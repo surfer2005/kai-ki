@@ -184,6 +184,9 @@ def stylesheet(n: str) -> str:
     QTableWidget#aktivitaet::item {{ padding: 0 8px; }}
     QProgressBar {{ background: {c['flaeche2']}; border: none; border-radius: 5px; height: 10px; text-align: center; color: {c['leise']}; }}
     QProgressBar::chunk {{ background: {c['primaer']}; border-radius: 5px; }}
+    QProgressBar[ton="gelb"]::chunk {{ background: {c['gelb']}; }}
+    QProgressBar[ton="rot"]::chunk {{ background: {c['rot']}; }}
+    QProgressBar[ton="gruen"]::chunk {{ background: {c['primaer']}; }}
     QTabWidget::pane {{ border: 1px solid {c['linie']}; border-radius: 10px; background: {c['flaeche']}; top: -1px; }}
     QTabBar::tab {{ background: transparent; color: {c['leise']}; padding: 6px 14px; border: none; border-bottom: 2px solid transparent; }}
     QTabBar::tab:selected {{ color: {c['text']}; border-bottom: 2px solid {c['primaer']}; font-weight: 600; }}

@@ -30,6 +30,22 @@ ab 0.1.22 auch von **E-Mail-Postfächern** (iCloud, web.de, Outlook.com/Live, an
 Quelle liegt im KAI-Repo unter `edge/kai-ki/` und wird hierher gespiegelt. Release: Version in `kai_ki/__init__.py`
 anheben, Tag `vX.Y.Z` pushen → GitHub baut die App (macOS arm64) und legt das Release an.
 
+## Zustand des Macs in der Aktivität (0.1.31)
+
+Peter 2026-12-02: „gut, dass man ein Gespür bekommt und weiß, ob alles läuft … bau 1–6 noch mit ein“. Neu auf der Seite Aktivität
+(`rechner.py`, gemessen nur, solange die Seite offen ist, im Hintergrund alle 5 s):
+1. **Arbeitsspeicher:** belegt von gesamt (vm_stat: aktiv + fest + Kompressor), Speicherdruck (`kern.memorystatus_vm_pressure_level`,
+   gelb/rot), ausgelagert (`vm.swapusage`).
+2. **Geladen:** KAI-Modell, Chat-Modell, Chatterbox, Qwen3-TTS, Whisper mit Speicherbedarf (top MEM = mit Grafikspeicher, RSS wäre
+   bei MLX viel zu klein) und „seit …“ (ps etime).
+3. **Füllstand der Frage:** Balken „Frage 4.899 von 12.288 Tokens (40 %)“ je laufendem Auftrag, ab 75 % gelb, ab 90 % rot.
+4. **Verbindung zu KAI:** je Test/Produktion verbunden oder getrennt seit …, letzter Kontakt, wartende Aufträge (`offen` aus
+   „hallo“, das KAI schon schickte; „hallo“ jetzt alle 30 s).
+5. **Strom und Wärme:** Netzteil oder Akku (gelb, rechnet langsamer), Stromsparmodus, Wärme über `NSProcessInfo.thermalState`
+   (Objective-C über ctypes, Rückfall `pmset -g therm`).
+6. **Tempo-Warnung:** Tokens/s gelb, wenn unter 70 % des Medians der letzten 20 Aufträge gleicher Art und gleichen Modells
+   (erst ab 3 Messungen; live erst ab 30 Tokens).
+
 ## Tokens live und Reiter in der Aktivität (0.1.30)
 
 Peter 2026-12-02: „wie viel Tokens benötigt werden, live sieht man nicht mehr — das war gut, um etwas zu lernen … vielleicht oben

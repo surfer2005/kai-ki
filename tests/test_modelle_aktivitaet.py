@@ -122,7 +122,7 @@ def test_arbeiter_meldet_beginn_und_tokens():
     begonnen, erledigt = [], []
     a = Arbeiter(Kai(), Eng(), sprecher=object(), hoerer=object(), quelle="Test", begonnen=begonnen.append, erledigt=erledigt.append)
     a.chatten({"id": 213, "nachrichten": [{"role": "user", "content": "Wie viele Meldungen sind offen?"}]})
-    assert begonnen == [{"id": 213, "art": "chat", "text": "Wie viele Meldungen sind offen?", "quelle": "Test"}]
+    assert begonnen == [{"id": 213, "art": "chat", "text": "Wie viele Meldungen sind offen?", "quelle": "Test", "modell": "qwen35-9b"}]
     assert erledigt[0]["tokens_ein"] == 5039 and erledigt[0]["tokens_aus"] == 238 and erledigt[0]["quelle"] == "Test"
     assert erledigt[0]["je_s"] == 14.2
 
@@ -210,6 +210,62 @@ def test_live_text_und_token_uebersicht():
     assert u["gesamt"]["anzahl"] == 3 and u["gesamt"]["ein"] == 10500
     assert aktivitaet.tag_text("2026-12-02", h) == "heute" and aktivitaet.tag_text("2026-12-01", h) == "gestern"
     assert aktivitaet.tag_text("2026-11-30", h) == "Mo 30.11."
+
+
+def test_tempo_markierungen():
+    """0.1.31: deutlich langsamer (< 70 %) als der Median der Aufträge davor (gleiche Art, gleiches Modell) → markiert."""
+    e = lambda je, art="chat", modell="qwen35-9b": {"ok": True, "art": art, "modell": modell, "je_s": je}  # noqa: E731
+    liste = [e(8.0), e(14.0), e(13.0, modell="qwen35-27b"), e(14.2), e(13.6), e(12.9), e(9.5, art="lesen")]
+    assert aktivitaet.ueblich_tempo(liste[1:], "chat", "qwen35-9b") == 13.8
+    assert aktivitaet.tempo_markierungen(liste) == {0: 13.8}
+    assert aktivitaet.ueblich_tempo(liste[4:], "chat", "qwen35-9b") is None        # unter drei Messungen: kein „üblich“
+
+
+def test_rechner_zerlegen():
+    from kai_ki import rechner
+    vm = ("Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:  12000.\nPages active:  300000.\n"
+          "Pages inactive:  250000.\nPages wired down:  150000.\nPages occupied by compressor:  100000.\n")
+    assert rechner.vm_stat_lesen(vm) == 550000 * 16384
+    assert rechner.swap_lesen("total = 2048.00M  used = 1162.25M  free = 885.75M  (encrypted)") == int(1162.25 * 1024 ** 2)
+    assert rechner.groesse_bytes("5321M+") == 5321 * 1024 ** 2 and rechner.groesse_bytes("1.5G") == int(1.5 * 1024 ** 3)
+    batt = "Now drawing from 'Battery Power'\n -InternalBattery-0 (id=1234)\t54%; discharging; 3:12 remaining present: true\n"
+    assert rechner.strom_lesen(batt, " lowpowermode         1\n") == {"quelle": "Akku", "prozent": 54, "laedt": False, "sparmodus": True}
+    netz = "Now drawing from 'AC Power'\n -InternalBattery-0 (id=1234)\t87%; charging; 0:40 remaining present: true\n"
+    assert rechner.strom_lesen(netz) == {"quelle": "Netzteil", "prozent": 87, "laedt": True, "sparmodus": False}
+    assert rechner.strom_lesen("Now drawing from 'AC Power'\n") == {"quelle": "Netzteil", "prozent": None, "laedt": False, "sparmodus": False}
+    assert rechner.waerme_aus_pmset("Note: No thermal warning level has been recorded\n") == 0
+    assert rechner.waerme_aus_pmset("CPU_Scheduler_Limit \t= 100\nCPU_Available_CPUs \t= 8\nCPU_Speed_Limit \t= 70\n") == 2
+    top = "Processes: 512 total\nPID    MEM\n4711   6210M+\n4712   812M\n"
+    assert rechner.top_lesen(top) == {4711: 6210 * 1024 ** 2, 4712: 812 * 1024 ** 2}
+    assert rechner.etime_sekunden("02:10:00") == 7800 and rechner.etime_sekunden("1-00:00:05") == 86405 and rechner.etime_sekunden("05:07") == 307
+    assert rechner.gb(int(9.8 * 1024 ** 3)) == "9,8 GB" and rechner.gb(640 * 1024 ** 2) == "640 MB"
+    assert rechner.seit_text(30) == "seit eben" and rechner.seit_text(7800) == "seit 2 h 10 min"
+
+
+def test_kai_merkt_kontakt_fehler_und_wartende(monkeypatch):
+    from kai_ki import kai as kai_modul
+
+    class R:
+        def __init__(self, code, daten):
+            self.status_code, self._d = code, daten
+
+        def json(self):
+            return self._d
+    k = kai_modul.Kai("https://kai-bsb.de/test", "geheim")
+    monkeypatch.setattr(k.s, "post", lambda *a, **kw: R(200, {"ok": True, "offen": 3}))
+    k.hallo("Qwen3.5 9B", "bereit")
+    assert k.offen == 3 and k.kontakt and k.fehler is None
+    monkeypatch.setattr(k.s, "post", lambda *a, **kw: R(500, {"error": "Datenbank belegt"}))
+    with pytest.raises(kai_modul.KaiFehler):
+        k.auftrag(10)
+    assert k.fehler == "Datenbank belegt" and k.fehler_seit
+    seit = k.fehler_seit
+    with pytest.raises(kai_modul.KaiFehler):
+        k.auftrag(10)
+    assert k.fehler_seit == seit                       # „getrennt seit“ bleibt beim ersten Fehler
+    monkeypatch.setattr(k.s, "post", lambda *a, **kw: R(200, {"id": None}))
+    k.auftrag(10)
+    assert k.fehler is None and k.fehler_seit is None
 
 
 def test_protokoll_zaehlt_vor_dem_beginn(ordner):
@@ -359,7 +415,21 @@ def test_einstellungen_modelle_und_chat_modell(ordner, monkeypatch):
         assert akt.je_tag.item(0, 0).text() == "heute" and akt.je_tag.item(0, 2).text() == "1.200"
         f.protokoll.begonnen("Test:77", "Test", "chat", "Wie viele Meldungen?")
         f.protokoll.zaehlen("Test:77", {"ein": 3412, "gelesen": 1024, "aus": 0, "je_s": 0})
-        akt.auffrischen(); assert "liest 1.024 von 3.412 Tokens" in akt.laeuft.text()
+        akt.auffrischen()
+        _w, text, balken, balken_text, _z = akt._zeilen["Test:77"]
+        assert "liest 1.024 von 3.412 Tokens" in text.text() and not akt.laeuft.isVisibleTo(akt)
+        assert balken.value() == 3412 and balken_text.text() == "Frage 3.412 von 12.288 Tokens (28 %)"
+        # 0.1.31: Arbeitsspeicher, Strom und Wärme, Verbindung zu KAI (Zahlen wie auf dem MacBook Air)
+        f.mac_stand = {"gesamt": 16 * 1024 ** 3, "belegt": int(13.2 * 1024 ** 3), "druck": 2, "swap": int(1.1 * 1024 ** 3),
+                       "strom": {"quelle": "Akku", "prozent": 54, "laedt": False, "sparmodus": False}, "waerme": 2,
+                       "prozesse": {111: {"bytes": int(6.1 * 1024 ** 3), "seit_s": 7800}},
+                       "geladen": [{"name": "Qwen3.5 9B", "rolle": "KAI-Dienst und Chat", "pid": 111}]}
+        akt.auffrischen()
+        assert akt.speicher_text.text() == "13,2 GB von 16,0 GB" and akt.speicher_balken.property("ton") == "gelb"
+        assert "erhöht" in akt.speicher_info.text() and "ausgelagert 1,1 GB" in akt.speicher_info.text()
+        assert "Qwen3.5 9B</b> · KAI-Dienst und Chat · 6,1 GB · seit 2 h 10 min" in akt.geladen_text.text()
+        assert "Akku 54 %" in akt.strom_text.text() and "macOS bremst" in akt.strom_text.text()
+        assert "Dienst aus" in akt.verbindung_text.text() or "gekoppelt" in akt.verbindung_text.text()
         f.protokoll.beendet("Test:77", {"von": "Test", "art": "sprechen", "ok": True, "dauer_s": 9, "ton_s": 6.7})
         akt.auffrischen()
         assert akt.kennzahlen["ton_s"].text() == "6,7 s" and akt.tabelle.item(0, 7).text().strip() == "✓ fertig · 6,7 s Ton"

@@ -304,9 +304,9 @@ class ChatFenster(QWidget):
         self.senden_knopf.setText("■"); self.senden_knopf.setToolTip("Antwort stoppen"); self.senden_knopf.setEnabled(True)
         self.plus.setEnabled(False); self.mikro.setEnabled(False)
         self.zeigen_laufend("")
-        self._nr += 1; self._schluessel = f"mac:{self._nr}"; self._beginn = time.time()
+        self._nr += 1; self._schluessel = f"mac:{self._nr}"; self._beginn = time.time(); self._modell = getattr(engine, "modell_key", None)
         if self.protokoll:
-            self.protokoll.begonnen(self._schluessel, "Chat (Mac)", "chat_mac", frage["content"][:80])
+            self.protokoll.begonnen(self._schluessel, "Chat (Mac)", "chat_mac", frage["content"][:80], getattr(engine, "modell_key", None))
         threading.Thread(target=self._rechnen, args=(engine,), daemon=True).start()
 
     def _rechnen(self, engine):
@@ -354,7 +354,8 @@ class ChatFenster(QWidget):
             ein, aus, sek = getattr(self, "_tokens", None) or (0, 0, time.time() - self._beginn)
             self.protokoll.beendet(self._schluessel, {"von": "Chat (Mac)", "art": "chat_mac", "ok": not fehler, "dauer_s": sek,
                                                       "tokens_ein": ein, "tokens_aus": aus, "fehler": fehler, "gestoppt": not self.weiter,
-                                                      "je_s": (getattr(self, "_live", None) or {}).get("je_s")})
+                                                      "je_s": (getattr(self, "_live", None) or {}).get("je_s"),
+                                                      "modell": getattr(self, "_modell", None)})
             self._schluessel = None; self._tokens = None; self._live = None
         if fehler:
             self.hinweis.setText(f"Fehler: {fehler}")

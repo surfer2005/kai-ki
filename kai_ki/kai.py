@@ -2,6 +2,8 @@
 import platform
 import subprocess
 
+import time
+
 import requests
 
 from . import __version__
@@ -37,23 +39,35 @@ class Kai:
         self.token = token
         self.s = requests.Session()
         self.s.headers["User-Agent"] = f"KAI-KI/{__version__}"
+        # Für die Aktivität (0.1.31): letzter Kontakt, letzter Fehler, wartende Aufträge in KAI (aus „hallo“, das KAI schon schickt)
+        self.kontakt: float | None = None
+        self.fehler: str | None = None
+        self.fehler_seit: float | None = None
+        self.offen: int | None = None
 
     def _post(self, pfad: str, daten: dict, timeout: float = 30):
         kopf = {"X-KI-Geraet": self.token} if self.token else {}
         try:
             r = self.s.post(f"{self.adresse}/api/ki-geraet/{pfad}", json=daten, headers=kopf, timeout=timeout)
         except requests.RequestException as e:
-            raise KaiFehler(f"KAI nicht erreichbar unter {self.adresse} ({e.__class__.__name__}) — Adresse prüfen, z. B. https://kai-bsb.de "
-                            "oder https://kai-bsb.de/test") from e
+            raise self._fehler(f"KAI nicht erreichbar unter {self.adresse} ({e.__class__.__name__}) — Adresse prüfen, z. B. https://kai-bsb.de "
+                               "oder https://kai-bsb.de/test") from e
         if r.status_code == 401:
-            raise KaiFehler("Das Gerät ist in KAI nicht (mehr) gekoppelt — bitte neu koppeln.")
+            raise self._fehler("Das Gerät ist in KAI nicht (mehr) gekoppelt — bitte neu koppeln.")
         if r.status_code >= 400:
             try:
                 msg = r.json().get("error")
             except ValueError:
                 msg = None
-            raise KaiFehler(msg or f"KAI antwortet mit {r.status_code}")
+            raise self._fehler(msg or f"KAI antwortet mit {r.status_code}")
+        self.kontakt, self.fehler, self.fehler_seit = time.time(), None, None
         return r.json()
+
+    def _fehler(self, text: str) -> "KaiFehler":
+        if not self.fehler:
+            self.fehler_seit = time.time()
+        self.fehler = text
+        return KaiFehler(text)
 
     def koppeln(self, code: str) -> dict:
         r = self._post("koppeln", {"code": code, "info": geraete_info()})
@@ -63,7 +77,10 @@ class Kai:
     def hallo(self, modell: str, zustand: str | None = None, fortschritt: str | None = None, prozent: int | None = None) -> dict:
         """Lebenszeichen; zustand laedt|bereit|fehler + Fortschritt erscheinen in KAI in der Gerätezeile."""
         info = {**geraete_info(), "zustand": zustand, "fortschritt": fortschritt, "prozent": prozent}
-        return self._post("hallo", {"version": __version__, "modell": modell, "info": info})
+        r = self._post("hallo", {"version": __version__, "modell": modell, "info": info})
+        if isinstance(r.get("offen"), int):
+            self.offen = r["offen"]
+        return r
 
     def auftrag(self, warten_ms: int = 20000, arten: tuple = ("lesen", "sprechen", "chat", "hoeren")) -> dict | None:
         r = self._post("auftrag", {"warten_ms": warten_ms, "arten": list(arten)}, timeout=warten_ms / 1000 + 30)

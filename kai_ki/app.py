@@ -1,6 +1,7 @@
 """Oberfläche der App „KAI KI“: koppeln, Modell wählen, Stand und erledigte Aufträge sehen. Läuft weiter im Hintergrund
 (Symbol oben in der Menüleiste), solange die App offen ist."""
 import sys
+import threading
 
 from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QIcon, QPixmap, QPainter, QColor
@@ -20,6 +21,7 @@ from .einstellungen import MODELLE, VORGABE_MODELL, bezeichnung, laden, modelle_
 from .engine import PID_CHAT, PORT_CHAT, Engine, ram_gb
 from .kai import Kai, KaiFehler, adresse_ordnen
 from . import modelle
+from . import rechner
 from .lader import ABGEBROCHEN, Lader
 from .modellliste import ModellListe
 from .sprecher_wahl import (SPRECHER_MODELLE, STIMMEN, VORGABE_SPRECHER, VORGABE_STIMME, SprecherWahl,
@@ -216,6 +218,7 @@ class Fenster(QMainWindow):
         self.ram = ram_gb()
         self.protokoll = Protokoll()                 # Aktivität: läuft gerade + erledigt (bleibt nach Neustart)
         self.lader = Lader()                         # Laden im Hintergrund (nur über Einstellungen → Modelle)
+        self.mac_stand: dict = {}; self._mac_misst = False   # Zustand des Macs für die Aktivität (0.1.31)
         kein_wischen(QApplication.instance())
         self.bote = Bote()
         self.bote.meldung.connect(self.meldung)
@@ -292,9 +295,14 @@ class Fenster(QMainWindow):
         reiter.zusatz(self.chat.liste)
         self.chat.liste.oeffnen.connect(lambda _g: reiter.setCurrentIndex(chat_seite))
         self.chat.liste.neu.connect(lambda: reiter.setCurrentIndex(chat_seite))
-        self.aktivitaet = AktivitaetFenster(self.protokoll, self.lader, lambda: self.status.text())
-        reiter.addTab(seite("Aktivität", "Was die App gerade tut und was sie erledigt hat — Aufträge aus KAI, der Chat auf diesem Mac und "
-                            "Downloads, mit Dauer und Tokens.", self.aktivitaet, breite=1100), "Aktivität", "aktivitaet")
+        self.aktivitaet = AktivitaetFenster(self.protokoll, self.lader, lambda: self.status.text(), mac_holen=lambda: self.mac_stand,
+                                            verbindungen_holen=self.verbindungen_stand)
+        self.aktivitaet_seite = reiter.addTab(seite("Aktivität", "Was die App gerade tut und was sie erledigt hat — Aufträge aus KAI, der Chat "
+                                                    "auf diesem Mac und Downloads, mit Dauer und Tokens, dazu der Zustand des Macs.",
+                                                    self.aktivitaet, breite=1100), "Aktivität", "aktivitaet")
+        # Zustand des Macs (0.1.31): nur messen, solange „Aktivität“ offen ist — im Hintergrund, alle 5 s
+        self._mac_uhr = QTimer(self); self._mac_uhr.timeout.connect(self.mac_messen); self._mac_uhr.start(5000)
+        reiter.stapel.currentChanged.connect(lambda i: i == self.aktivitaet_seite and self.mac_messen())
         # „Training“ (Weg 3, Peter 2026-11-18: Training-Zip in die App, gut für Laien): einrichten, Daten aus KAI holen, trainieren
         self.training = TrainingFenster(self.cfg, self.laeuft, self.anhalten, self.modell_verwenden)
         reiter.addTab(seite("Training", "Das Modell mit Beispielen aus KAI nachtrainieren — auf diesem Mac.", self.training), "Training", "training")
@@ -324,6 +332,51 @@ class Fenster(QMainWindow):
         menu.addAction(a1); menu.addAction(a2); self.tray.setContextMenu(menu); self.tray.setToolTip("KAI KI"); self.tray.show()
         if self.cfg["verbindungen"]:
             self.starten()
+
+    def im_speicher(self) -> list[dict]:
+        """Welche Modelle gerade im Arbeitsspeicher laufen (Aktivität): {name, rolle, pid}."""
+        raus = []
+
+        def dazu(name: str, rolle: str, proc) -> None:
+            if proc is not None and proc.poll() is None:
+                raus.append({"name": name.replace(" (empfohlen)", ""), "rolle": rolle, "pid": proc.pid})
+        if self.engine:
+            chat_gleich = not self._chat_engine
+            dazu(self.engine.modell_name, "KAI-Dienst" + (" und Chat" if chat_gleich else ""), self.engine.proc)
+        if self._chat_engine:
+            dazu(self._chat_engine.modell_name, "Chat auf diesem Mac", self._chat_engine.proc)
+        sp = getattr(self, "_sprecher", None)
+        if sp:
+            dazu("Chatterbox", "Sprechen", getattr(sp.chatterbox, "proc", None))
+            if getattr(sp, "_qwen", None):
+                dazu("Qwen3-TTS", "Sprechen", getattr(sp._qwen, "proc", None))
+        h = getattr(self, "_hoerer", None)
+        if h:
+            dazu("Whisper", "Hören (Mikrofon, Stimmprobe)", getattr(h, "proc", None))
+        return raus
+
+    def mac_messen(self):
+        if self._mac_misst or not self.isVisible() or self.reiter.currentIndex() != self.aktivitaet_seite:
+            return
+        geladen = self.im_speicher(); self._mac_misst = True
+
+        def lauf():
+            try:
+                self.mac_stand = {**rechner.stand([g["pid"] for g in geladen]), "geladen": geladen}
+            finally:
+                self._mac_misst = False
+        threading.Thread(target=lauf, daemon=True).start()
+
+    def verbindungen_stand(self) -> list[dict]:
+        """Je Verbindung (Test, Produktion): läuft der Ablauf, letzter Kontakt, letzter Fehler, wartende Aufträge in KAI."""
+        raus = []
+        for v in self.cfg.get("verbindungen") or []:
+            q = bezeichnung(v["kai_url"])
+            a = next((x for x in self.ablaeufe if x.quelle == q and x.is_alive()), None)
+            k = a.kai if a else None
+            raus.append({"name": q, "laeuft": bool(a), "kontakt": getattr(k, "kontakt", None), "fehler": getattr(k, "fehler", None),
+                         "fehler_seit": getattr(k, "fehler_seit", None), "offen": getattr(k, "offen", None)})
+        return raus
 
     def hoerer_holen(self):
         """Whisper: EIN Hörer für alle Verbindungen und den Chat-Reiter (sonst liefe das Modell doppelt)."""
@@ -626,7 +679,8 @@ class Fenster(QMainWindow):
             self.aktivitaet.meldung(text)
 
     def begonnen(self, e: dict):
-        self.protokoll.begonnen(f"{e.get('quelle', '')}:{e.get('id')}", e.get("quelle", ""), e.get("art", "lesen"), e.get("text", ""))
+        self.protokoll.begonnen(f"{e.get('quelle', '')}:{e.get('id')}", e.get("quelle", ""), e.get("art", "lesen"), e.get("text", ""),
+                                e.get("modell"))
         self.aktivitaet.auffrischen()
 
     def erledigt(self, e: dict):
