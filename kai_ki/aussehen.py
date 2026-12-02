@@ -35,6 +35,12 @@ SYMBOLE = {
     "sonne": '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
     "mond": '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',
     "system": '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M12 4v13"/><path d="M8 21h8"/>',
+    "mikro": '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
+    "lautsprecher": '<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/>',
+    "neu": '<path d="M12 5v14M5 12h14"/>',
+    "suche": '<circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/>',
+    "extern": '<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
+    "datei": '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/>',
 }
 
 _aktuell = {"modus": "system", "name": "hell"}
@@ -106,6 +112,17 @@ def stylesheet(n: str) -> str:
     QListWidget#nav::item:hover:!selected {{ background: {c['flaeche2']}; }}
     QListWidget#nav::item:selected {{ background: {c['flaeche3']}; color: {c['text']}; font-weight: 600; }}
     QLabel#seitentitel {{ font-size: 22px; font-weight: 700; }}
+    QLabel#leistenkopf {{ font-size: 12px; font-weight: 600; letter-spacing: 0.3px; }}
+    QLineEdit#leistensuche {{ margin: 0 8px; padding: 4px 6px; border-radius: 8px; background: {c['flaeche']}; font-size: 13px; }}
+    QListWidget#gespraeche {{ background: transparent; border: none; outline: none; font-size: 13px; }}
+    QListWidget#gespraeche::item {{ padding: 5px 10px; margin: 0 8px; border-radius: 8px; color: {c['text']}; }}
+    QListWidget#gespraeche::item:hover:!selected {{ background: {c['flaeche2']}; }}
+    QListWidget#gespraeche::item:selected {{ background: {c['flaeche3']}; color: {c['text']}; }}
+    QLabel#chattitel {{ font-size: 16px; font-weight: 700; }}
+    QToolButton#leistenknopf {{ border: none; border-radius: 6px; padding: 3px; background: transparent; margin-right: 8px; }}
+    QToolButton#leistenknopf:hover {{ background: {c['flaeche2']}; }}
+    QToolButton#kaiknopf {{ border: 1px solid {c['linie_stark']}; border-radius: 8px; padding: 4px 10px; color: {c['primaer']}; background: transparent; }}
+    QToolButton#kaiknopf:hover {{ background: {c['flaeche2']}; }}
     QLabel#untertitel {{ color: {c['leise']}; font-size: 13px; }}
     QLabel#leer_titel {{ font-size: 26px; font-weight: 600; color: {c['text']}; }}
     QGroupBox {{ background: {c['flaeche']}; border: 1px solid {c['linie']}; border-radius: 12px; margin-top: 24px;

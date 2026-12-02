@@ -61,7 +61,9 @@ class Hauptbereich(QWidget):
         lv.addLayout(kopf); lv.addSpacing(12)
         self.nav = QListWidget(); self.nav.setObjectName("nav"); self.nav.setIconSize(QSize(18, 18)); self.nav.setFocusPolicy(Qt.NoFocus)
         self.nav.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff); self.nav.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        lv.addWidget(self.nav, 1)
+        lv.addWidget(self.nav)
+        # darunter: Gespräche des Chats (zusatz()), sonst freier Raum
+        self.mitte = QVBoxLayout(); self.mitte.setContentsMargins(0, 10, 0, 0); lv.addLayout(self.mitte, 1)
         # Stand der KI unten in der Leiste (Punkt + kurzer Text)
         st = QHBoxLayout(); st.setSpacing(6)
         self.punkt = QLabel("●"); self.punkt.setObjectName("statuspunkt")
@@ -89,8 +91,18 @@ class Hauptbereich(QWidget):
         self.nav.addItem(QListWidgetItem(name)); self._symbole.append(sym); self.stapel.addWidget(w)
         if self.nav.count() == 1:
             self.nav.setCurrentRow(0)
-        self.symbole_auffrischen()
+        self.symbole_auffrischen(); self.nav_hoehe()
         return self.nav.count() - 1
+
+    def nav_hoehe(self) -> None:
+        """Seiten-Liste so hoch wie ihre Einträge — der Rest der Leiste gehört den Gesprächen."""
+        self.nav.ensurePolished()
+        zeile = max(self.nav.sizeHintForRow(0), 30) if self.nav.count() else 0
+        self.nav.setFixedHeight(zeile * self.nav.count() + 2 * self.nav.frameWidth() + 4 * self.nav.count())
+
+    def zusatz(self, w: QWidget) -> None:
+        """Ein Bereich unter den Seiten (die Gesprächsliste des Chats)."""
+        self.mitte.addWidget(w, 1)
 
     def count(self) -> int:
         return self.nav.count()
@@ -202,7 +214,7 @@ class Fenster(QMainWindow):
         lay.addWidget(g2)
 
         # Sprechen (Peter 2026-12-02): Chatterbox oder Qwen3-TTS, eingebaute Männer- oder Frauenstimme
-        gs = QGroupBox("Sprechen"); fs = QFormLayout(gs)
+        gs = QGroupBox("Sprechen für KAI"); fs = QFormLayout(gs)
         fs.setFormAlignment(Qt.AlignLeft | Qt.AlignTop); fs.setLabelAlignment(Qt.AlignLeft); fs.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
         gs.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
         self.sprecher_wahl = QComboBox()
@@ -230,7 +242,11 @@ class Fenster(QMainWindow):
         reiter.addTab(seite("Gerät", "Rechnet für KAI auf diesem Mac — Belege lesen, KI-Chat, Sprechen, Hören — auch für mehrere KAI "
                                      "zugleich (z. B. Test und Produktion). Die App holt die Aufträge ab; nichts verlässt den Mac.", w), "Gerät", "geraet")
         self.chat = ChatFenster(lambda: self.engine, self.hoerer_holen, self.sprecher_holen, self.cfg, speichern)
-        reiter.addTab(seite("", "", self.chat, rollen=False, breite=900), "Chat", "chat")
+        chat_seite = reiter.addTab(seite("", "", self.chat, rollen=False, breite=900), "Chat", "chat")
+        # Gespräche (0.1.26) in der Seitenleiste; öffnen oder „+“ springt zum Chat
+        reiter.zusatz(self.chat.liste)
+        self.chat.liste.oeffnen.connect(lambda _g: reiter.setCurrentIndex(chat_seite))
+        self.chat.liste.neu.connect(lambda: reiter.setCurrentIndex(chat_seite))
         # „Training“ (Weg 3, Peter 2026-11-18: Training-Zip in die App, gut für Laien): einrichten, Daten aus KAI holen, trainieren
         self.training = TrainingFenster(self.cfg, self.laeuft, self.anhalten, self.modell_verwenden)
         reiter.addTab(seite("Training", "Das Modell mit Beispielen aus KAI nachtrainieren — auf diesem Mac.", self.training), "Training", "training")
@@ -288,11 +304,11 @@ class Fenster(QMainWindow):
     def sprecher_hilfe_setzen(self):
         qwen = self.sprecher_wahl.currentData() == "qwen3"
         self.stimme_wahl.setEnabled(qwen)
-        self.sprecher_hilfe.setText(
-            "Qwen3-TTS (Alibaba, frei nutzbar): spricht mit der Stimmprobe aus KAI bzw. aus dem Chat; ohne Probe mit der "
-            "eingebauten Männer- oder Frauenstimme. Beim ersten Mal wird es eingerichtet (einige Minuten, gut 4 GB)." if qwen else
-            "Chatterbox: spricht mit der Stimmprobe aus KAI bzw. aus dem Chat, ohne Probe mit seiner eigenen Stimme. "
-            "Gilt für „Vorlesen“ im Chat und für Sprechaufträge aus KAI, die keinen Sprecher vorgeben.")
+        art = ("Qwen3-TTS (Alibaba, frei nutzbar): spricht mit der Stimmprobe aus KAI; ohne Probe mit der eingebauten Männer- "
+               "oder Frauenstimme. Beim ersten Mal wird es eingerichtet (einige Minuten, gut 4,5 GB; für die eingebauten Stimmen "
+               "einmal weitere 4,5 GB)." if qwen else "Chatterbox: spricht mit der Stimmprobe aus KAI, ohne Probe mit seiner eigenen Stimme.")
+        self.sprecher_hilfe.setText(art + " Grundeinstellung für Sprechaufträge aus KAI, die keinen Sprecher vorgeben — "
+                                          "der Chat hat unten seine eigene Stimmenwahl.")
 
     # ---------- Aktionen ----------
     def verbindungen_zeigen(self):
@@ -305,6 +321,8 @@ class Fenster(QMainWindow):
             self.verb_liste.clear(); self.verb_liste.addItems(zeilen)
         self.gekoppelt.setText("Noch keine Verbindung — KAI-Adresse und Code eintragen, dann „Koppeln“." if not self.cfg["verbindungen"]
                                else "Weitere Verbindung (z. B. Produktion neben Test): Adresse und neuen Code aus dieser KAI eintragen.")
+        if getattr(self, "chat", None):
+            self.chat.symbole_auffrischen()            # „KI-Chat in KAI öffnen“ nur mit gekoppelter KAI
 
     def koppeln(self):
         adresse, code = adresse_ordnen(self.adresse.text()), self.code.text().strip().upper()

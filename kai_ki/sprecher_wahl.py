@@ -14,6 +14,63 @@ VORGABE_SPRECHER = "chatterbox"
 STIMMEN = {"maennlich": "Männerstimme", "weiblich": "Frauenstimme"}
 VORGABE_STIMME = "maennlich"
 
+# Stimmen für „Vorlesen“ im Chat der App (Peter 2026-12-02: „können wir die nicht unten anbieten zum Auswählen für den
+# normalen Chat … der andere ist ja in den Grundeinstellungen eingestellt, wo unser Service drüber läuft“). Der Chat hat seine
+# EIGENE Wahl unten; die Karte „Gerät → Sprechen“ bleibt die Grundeinstellung für Sprechaufträge aus KAI.
+CHAT_STIMMEN = [
+    {"key": "qwen3:weiblich", "name": "Frauenstimme", "sprecher": "qwen3", "eingebaut": "weiblich"},
+    {"key": "qwen3:maennlich", "name": "Männerstimme", "sprecher": "qwen3", "eingebaut": "maennlich"},
+    {"key": "chatterbox", "name": "Chatterbox-Stimme", "sprecher": "chatterbox"},
+    {"key": "qwen3:probe", "name": "Eigene Stimmprobe", "sprecher": "qwen3", "probe": True},
+    {"key": "chatterbox:probe", "name": "Eigene Stimmprobe", "sprecher": "chatterbox", "probe": True},
+]
+
+
+def chat_stimme(key) -> dict:
+    """Eintrag zur gespeicherten Chat-Stimme; Unbekanntes → erster Eintrag."""
+    return next((e for e in CHAT_STIMMEN if e["key"] == key), CHAT_STIMMEN[0])
+
+
+def chat_stimme_vorgabe(cfg: dict) -> str:
+    """Noch nichts gewählt: wie bisher — eigene Stimmprobe (falls hinterlegt) bzw. die Grundeinstellung der Karte „Sprechen“."""
+    if cfg.get("chat_stimme_wahl") in {e["key"] for e in CHAT_STIMMEN}:
+        return cfg["chat_stimme_wahl"]
+    m = modell_waehlen(None, cfg.get("sprecher_modell"))
+    if cfg.get("chat_stimme"):
+        return f"{m}:probe"
+    return "chatterbox" if m == "chatterbox" else f"qwen3:{stimme_waehlen(None, cfg.get('sprecher_stimme'))}"
+
+
+def _hf_da(ordner: Path, repo: str) -> bool:
+    """Liegt das Modell schon im Hugging-Face-Zwischenspeicher des Sprechers?"""
+    d = ordner / "hub" / ("models--" + repo.replace("/", "--"))
+    return d.exists() and any(d.rglob("*.safetensors"))
+
+
+def ladehinweis(e: dict) -> str:
+    """Was das erste Vorlesen mit dieser Stimme noch tun muss — leer, wenn alles auf diesem Mac liegt.
+    Qwen3-TTS: Grundmodell 4,5 GB (Hugging Face), für eine eingebaute Stimme einmal das Entwurfsmodell (weitere 4,5 GB)."""
+    if e["sprecher"] == "qwen3":
+        from .sprecher_qwen import EINGEBAUT, MARKE, MODELL_ENTWURF, MODELL_KLON, QWEN, STAND, STIMMEN
+        gb = 0.0 if MARKE.exists() and _hf_da(QWEN / "hf", MODELL_KLON) else 4.5
+        if not e.get("probe") and e.get("eingebaut") in EINGEBAUT and not (STIMMEN / f"eingebaut-{e['eingebaut']}-{STAND}.wav").exists():
+            if not _hf_da(QWEN / "hf", MODELL_ENTWURF):
+                gb += 4.5
+            elif not gb:
+                return "wird beim ersten Vorlesen einmal erzeugt"
+        return f"lädt beim ersten Vorlesen gut {gb:g} GB".replace(".", ",") if gb else ""
+    from .sprecher import MARKE, SPRECHER
+    hf = SPRECHER / "hf"
+    return "" if MARKE.exists() and hf.exists() and any(hf.iterdir()) else "lädt beim ersten Vorlesen das Sprechmodell"
+
+
+def chat_stimme_name(e: dict, hinweis: str | None = None) -> str:
+    """Anzeige in der Auswahl: „Frauenstimme · Qwen3-TTS“, mit Hinweis, solange etwas zu laden ist."""
+    name = f"{e['name']} · {SPRECHER_MODELLE[e['sprecher']][0]}"
+    if hinweis is None:
+        hinweis = ladehinweis(e)
+    return f"{name} — {hinweis}" if hinweis else name
+
 
 def modell_waehlen(gewuenscht, einstellung) -> str:
     """Vorgabe aus dem Auftrag vor der Einstellung; Unbekanntes → Chatterbox."""

@@ -30,6 +30,27 @@ ab 0.1.22 auch von **E-Mail-Postfächern** (iCloud, web.de, Outlook.com/Live, an
 Quelle liegt im KAI-Repo unter `edge/kai-ki/` und wird hierher gespiegelt. Release: Version in `kai_ki/__init__.py`
 anheben, Tag `vX.Y.Z` pushen → GitHub baut die App (macOS arm64) und legt das Release an.
 
+## Chatverlauf und Stimme im Chat (ab 0.1.26)
+
+Peter 2026-12-02: „gibt es auch den Chatverlauf … ja bitte bauen“, „ist immer noch unklar, ob die Frage normaler Chat ist oder an
+KAI geht“ und „können wir die Stimmen nicht unten anbieten zum Auswählen für den normalen Chat — der andere ist ja in den
+Grundeinstellungen, wo unser Service drüber läuft“.
+
+- **Gespräche bleiben auf diesem Mac**: je Gespräch eine Datei unter `~/Library/Application Support/KAI-KI/gespraeche/`
+  (`kai_ki/verlauf.py`; gespeichert nach der Frage und nach jeder Antwort; angehängte Bilder/PDF nur mit Namen, nicht der Inhalt).
+  In der Seitenleiste unter „Gespräche“: **+** (Neues Gespräch), Suche (Titel und Text, jedes Wort), Klick öffnet und man schreibt
+  weiter; Doppelklick oder Rechtsklick → Umbenennen; Rechtsklick → Löschen (mit Rückfrage). Den Titel schlägt die KI nach der
+  ersten Antwort selbst vor (bis dahin der Anfang der Frage; von Hand umbenannt wird nie überschrieben).
+- **Oben steht ausdrücklich „Allgemeiner Chat · nur auf diesem Mac · ohne KAI-Daten“** — dieser Chat schickt nichts an KAI und
+  kennt keine KAI-Daten (seit 0.1.24 ein allgemeiner Assistent). Fragen zu Meldungen, Bordbüchern, Rechnungen … gehören in den
+  KI-Chat in KAI: Knopf **„KI-Chat in KAI öffnen“** (öffnet `<KAI-Adresse>/#ki_chat`, bei mehreren gekoppelten KAI zur Auswahl).
+- **Stimme unten im Chat** (eigene Wahl des Chats, `chat_stimme_wahl`): Frauenstimme · Männerstimme (Qwen3-TTS), Chatterbox-Stimme,
+  eigene Stimmprobe mit Qwen3-TTS oder Chatterbox (Datei über den Knopf daneben). Aufgeklappt steht bei jeder Stimme, was das erste
+  Vorlesen noch lädt (`ladehinweis()`), zugeklappt nur der Name. Die Karte „Gerät → Sprechen für KAI“ bleibt die Grundeinstellung
+  für Sprechaufträge aus KAI und wird vom Chat nicht verändert.
+- Symbole statt Emoji (Mikrofon, Lautsprecher) — gleiches Aussehen in hell und dunkel.
+- Prüfung: `tests/test_verlauf.py`.
+
 ## Aussehen und zweiter Sprecher (ab 0.1.25)
 
 Peter 2026-12-02: „optisch schöner, ähnlich der Claude-App … auch den Hell-/Dunkel-Modus“ und „andere Sprachmodelle einbinden“.
@@ -39,7 +60,8 @@ Peter 2026-12-02: „optisch schöner, ähnlich der Claude-App … auch den Hell
   (`kai_ki/aussehen.py`, EINE Stelle; Widgets setzen keine festen Farben mehr, sondern einen Ton: `ton(label, "rot")`).
   Fusion-Stil, damit die App auf jedem Mac gleich aussieht und dem Modus vollständig folgt.
 - **Zweiter Sprecher Qwen3-TTS** (Alibaba, Apache 2.0, Deutsch) über mlx-audio 0.6.6 (Apples MLX, eigene Umgebung unter
-  `sprecher-qwen/`, Modell `mlx-community/Qwen3-TTS-12Hz-1.7B-Base-bf16`, gut 4 GB beim ersten Mal). Wahl unter „Gerät“ → „Sprechen“
+  `sprecher-qwen/`, Modell `mlx-community/Qwen3-TTS-12Hz-1.7B-Base-bf16`, gut 4,5 GB beim ersten Mal; für die eingebauten Stimmen
+  einmal das VoiceDesign-Modell, weitere 4,5 GB). Wahl unter „Gerät“ → „Sprechen“
   (`sprecher_modell`: chatterbox | qwen3); ein Sprechauftrag aus KAI kann ihn vorgeben (`sprecher`, KAI ab 2026-12-02).
   - Mit Stimmprobe: Qwen3-TTS bildet sie nach; den gesprochenen Text der Probe schreibt der Hörer (Whisper) einmal mit, gemerkt je Probe.
   - Ohne Stimmprobe: eingebaute **Männer- oder Frauenstimme** (`sprecher_stimme` bzw. `stimme_art` aus KAI) — einmal aus einer
