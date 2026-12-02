@@ -41,6 +41,8 @@ SYMBOLE = {
     "suche": '<circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/>',
     "extern": '<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
     "datei": '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/>',
+    "aktivitaet": '<path d="M3 12h4l3-7 4 14 3-7h4"/>',
+    "einstellungen": '<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>',
 }
 
 _aktuell = {"modus": "system", "name": "hell"}
@@ -97,8 +99,25 @@ def primaer(knopf) -> None:
     knopf.style().unpolish(knopf); knopf.style().polish(knopf)
 
 
+def pfeil_datei(n: str) -> str:
+    """Pfeil der Auswahlfelder als kleine SVG-Datei je Modus (QSS kann Bilder nur aus Dateien laden). Peter 2026-12-02: „es sollte
+    Dropdown sein, dass man sieht, dass man etwas auswählen kann“ — ohne Bild zeigte Fusion mit eigenem Stil keinen Pfeil."""
+    import tempfile
+    from pathlib import Path
+    f = Path(tempfile.gettempdir()) / f"kai-ki-pfeil-{n}.svg"
+    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="M2.5 4.5 6 8l3.5-3.5" fill="none" '
+           f'stroke="{FARBEN[n]["leise"]}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>')
+    try:
+        if not f.exists() or f.read_text() != svg:
+            f.write_text(svg)
+    except OSError:
+        return ""
+    return f.as_posix()
+
+
 def stylesheet(n: str) -> str:
     c = FARBEN[n]
+    pfeil = pfeil_datei(n)
     return f"""
     QWidget {{ color: {c['text']}; font-size: 13px; }}
     QMainWindow, QWidget#inhalt, QScrollArea, QScrollArea > QWidget > QWidget#seite {{ background: {c['bg']}; }}
@@ -119,6 +138,10 @@ def stylesheet(n: str) -> str:
     QListWidget#gespraeche::item:hover:!selected {{ background: {c['flaeche2']}; }}
     QListWidget#gespraeche::item:selected {{ background: {c['flaeche3']}; color: {c['text']}; }}
     QLabel#chattitel {{ font-size: 16px; font-weight: 700; }}
+    QLabel#kennzahl {{ font-size: 20px; font-weight: 700; }}
+    QLabel#gruppenkopf {{ font-weight: 700; color: {c['leise']}; padding-top: 2px; }}
+    QFrame#kachel {{ background: {c['flaeche']}; border: 1px solid {c['linie']}; border-radius: 12px; }}
+    QFrame#trenner {{ background: {c['linie']}; border: none; }}
     QToolButton#leistenknopf {{ border: none; border-radius: 6px; padding: 3px; background: transparent; margin-right: 8px; }}
     QToolButton#leistenknopf:hover {{ background: {c['flaeche2']}; }}
     QToolButton#kaiknopf {{ border: 1px solid {c['linie_stark']}; border-radius: 8px; padding: 4px 10px; color: {c['primaer']}; background: transparent; }}
@@ -144,7 +167,10 @@ def stylesheet(n: str) -> str:
                    border-radius: 8px; padding: 5px 9px; color: {c['text']}; selection-background-color: {c['primaer_weich']};
                    selection-color: {c['text']}; }}
     QLineEdit:focus, QComboBox:focus, QPlainTextEdit:focus {{ border: 1px solid {c['primaer']}; }}
-    QComboBox::drop-down {{ border: none; width: 22px; }}
+    QComboBox {{ padding-right: 26px; }}
+    QComboBox::drop-down {{ border: none; width: 24px; subcontrol-origin: padding; subcontrol-position: center right; }}
+    QComboBox::down-arrow {{ image: url("{pfeil}"); width: 12px; height: 12px; }}
+    QComboBox:disabled {{ color: {c['blass']}; }}
     QComboBox QAbstractItemView {{ background: {c['flaeche']}; border: 1px solid {c['linie']}; selection-background-color: {c['flaeche3']};
                    selection-color: {c['text']}; outline: none; }}
     QListWidget, QTreeWidget, QTableWidget, QTableView, QTreeView, QListView, QPlainTextEdit, QTextEdit {{ background: {c['flaeche']};

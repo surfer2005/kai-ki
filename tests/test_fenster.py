@@ -23,6 +23,7 @@ def fenster(tmp_path, monkeypatch):
     app.setQuitOnLastWindowClosed(False)
     from kai_ki.app import Fenster
     f = Fenster(); f.show(); app.processEvents()
+    f.reiter.setCurrentIndex(f.einstellungen_index); app.processEvents()      # Koppeln, Modell und Start stehen in den Einstellungen
     yield f, app
     f.tray.hide(); f.hide(); f.deleteLater(); app.processEvents()
 
@@ -51,7 +52,7 @@ def test_reiter_training_ohne_kopplung(fenster):
     f, app = fenster
     reiter = f.centralWidget()
     namen = [reiter.tabText(i) for i in range(reiter.count())]
-    assert namen == ["Gerät", "Chat", "Training", "Aufräumen"]
+    assert namen == ["Chat", "Aktivität", "Training", "Aufräumen", "Einstellungen"]
     reiter.setCurrentIndex(2); app.processEvents()
     t = f.training
     assert not t.holen_knopf.isEnabled() and not t.start_knopf.isEnabled() and not t.abbruch_knopf.isEnabled()

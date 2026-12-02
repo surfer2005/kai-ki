@@ -16,10 +16,15 @@ from pathlib import Path
 
 import requests
 
-from .einstellungen import MODELLE, ORDNER, eigenes_modell
+from .einstellungen import MODELLE, ORDNER, eigenes_modell, geladen_liste, geladen_merken
 
 PORT = 18737
 PID_DATEI = ORDNER / "llama-server.pid"   # Rechenprogramm dieser App — ein übrig gebliebenes wird beim Start beendet
+# Ab 0.1.27 (Peter 2026-12-02): eigenes Antwort-Modell im Chat (zweites Rechenprogramm, nur mit genug Arbeitsspeicher) und
+# Laden im Hintergrund (ein drittes, das nur herunterlädt und sich dann beendet) — je eigener Anschluss
+PORT_CHAT = 18738
+PID_CHAT = ORDNER / "llama-chat.pid"
+PORT_LADEN = 18739
 PROGRAMM = ORDNER / "llama"
 MODELL_ORDNER = ORDNER / "modelle"
 
@@ -162,17 +167,17 @@ def _ist_llama(pid: int) -> bool:
         return False
 
 
-def uebrig_gebliebene_beenden(melden=print) -> None:
+def uebrig_gebliebene_beenden(melden=print, port: int = PORT, pid_datei: Path = PID_DATEI) -> None:
     """Ein Rechenprogramm, das nicht zu dieser Engine gehört (z. B. von der vorigen App-Version oder nach Cmd+Q übrig),
     beenden — sonst meldete die App „bereit“ mit dem neuen Modellnamen und rechnete mit dem alten Modell weiter
     (17.11.2026: Vergleich lief so versehentlich mit Qwen2.5 statt Qwen3-VL). Nur Prozesse namens llama-server."""
     pids = set()
     try:
-        pids.add(int(PID_DATEI.read_text().strip()))
+        pids.add(int(pid_datei.read_text().strip()))
     except (OSError, ValueError):
         pass
     try:   # wer belegt unseren Anschluss?
-        out = subprocess.run(["lsof", "-ti", f"tcp:{PORT}", "-sTCP:LISTEN"], capture_output=True, text=True, timeout=5).stdout
+        out = subprocess.run(["lsof", "-ti", f"tcp:{port}", "-sTCP:LISTEN"], capture_output=True, text=True, timeout=5).stdout
         pids.update(int(x) for x in out.split() if x.strip().isdigit())
     except (OSError, subprocess.SubprocessError):
         pass
@@ -186,7 +191,7 @@ def uebrig_gebliebene_beenden(melden=print) -> None:
                 time.sleep(0.2)
             if _laeuft(pid):
                 os.kill(pid, signal.SIGKILL)
-    PID_DATEI.unlink(missing_ok=True)
+    pid_datei.unlink(missing_ok=True)
 
 
 KONTEXT_JE_PLATZ = 12288   # so viel Text je Frage wie bisher (Systemtext + KAI-Daten + Gespräch, s. KAI ki-chat platzSchaffen)
@@ -213,21 +218,118 @@ def parallel_plaetze(ram: int | None) -> int:
     return 1
 
 
-def startschalter(quelle: list, plaetze: int, zusatz: list | None = None) -> list:
+def startschalter(quelle: list, plaetze: int, zusatz: list | None = None, port: int = PORT) -> list:
     """Schalter für llama-server: Kontext für ALLE Plätze zusammen (llama.cpp teilt -c durch -np), damit jede Frage wie bisher
     12.288 hat."""
     p = max(1, int(plaetze or 1))
-    return [*quelle, "--host", "127.0.0.1", "--port", str(PORT), "-c", str(KONTEXT_JE_PLATZ * p), "-np", str(p), "-ngl", "99", *(zusatz or [])]
+    return [*quelle, "--host", "127.0.0.1", "--port", str(port), "-c", str(KONTEXT_JE_PLATZ * p), "-np", str(p), "-ngl", "99", *(zusatz or [])]
+
+
+def gguf_dateien(key: str) -> list[Path]:
+    """Schon geladene Modelldatei(en) eines Antwort-Modells im Modell-Ordner (ohne Bildteil, ohne halbe Downloads) — je nach
+    llama.cpp-Version flach („unsloth_Qwen3.5-9B-GGUF_Qwen3.5-9B-Q4_K_M.gguf“) oder als Hugging-Face-Ablage."""
+    eigen = eigenes_modell(key)
+    if eigen is not None:
+        return [eigen] if eigen.is_file() else []
+    hf = (MODELLE.get(key) or {}).get("hf", "")
+    if not hf or not MODELL_ORDNER.exists():
+        return []
+    stueck = hf.split(":")[0].split("/")[-1].removesuffix("-GGUF").lower()
+    quant = (hf.split(":")[1] if ":" in hf else "Q4_K_M").lower()
+    raus = []
+    for f in MODELL_ORDNER.rglob("*.gguf"):
+        pfad = str(f).lower()
+        if stueck in pfad and quant in f.name.lower() and "mmproj" not in f.name.lower():
+            try:
+                if f.stat().st_size > 0:
+                    raus.append(f)
+            except OSError:
+                pass
+    return raus
+
+
+def auf_dem_mac(key: str) -> bool:
+    """Liegt das Antwort-Modell auf dem Mac? Dateisuche, sonst die Merkliste (einmal fertig geladen bzw. gestartet)."""
+    if eigenes_modell(key) is not None:
+        return bool(gguf_dateien(key))
+    return bool(gguf_dateien(key)) or f"llm:{key}" in geladen_liste()
+
+
+def herunterladen(key: str, fortschritt=lambda text, prozent: None, halt: threading.Event | None = None, melden=print) -> None:
+    """Antwort-Modell nur HERUNTERLADEN (im Hintergrund, KAI und Chat rechnen weiter): llama-server lädt mit -hf zuerst das
+    Modell und öffnet erst danach seinen Anschluss — sobald er antwortet, liegt alles da und er wird beendet. So landet die Datei
+    genau dort und so, wie llama.cpp sie beim Start erwartet."""
+    if auf_dem_mac(key):
+        return
+    quelle = modell_quelle(key, melden)
+    if quelle[0] != "-hf":
+        return
+    server = programm_laden(melden)
+    MODELL_ORDNER.mkdir(parents=True, exist_ok=True)
+    halt = halt or threading.Event()
+    log = open(ORDNER / "laden.log", "ab")
+    proc = subprocess.Popen([str(server), *quelle, "--host", "127.0.0.1", "--port", str(PORT_LADEN), "-c", "512", "-np", "1", "-ngl", "0"],
+                            stdout=log, stderr=subprocess.STDOUT, env={**os.environ, "LLAMA_CACHE": str(MODELL_ORDNER)}, cwd=str(server.parent))
+    erwartet = MODELLE[key].get("bytes", 0)
+    anfang = ordner_bytes(MODELL_ORDNER) - teil_bytes(MODELL_ORDNER)
+    vorher, geaendert, beginn = anfang, time.time(), time.time()
+    try:
+        while True:
+            if halt.is_set():
+                raise EngineFehler("abgebrochen")
+            if proc.poll() is not None:
+                if gguf_dateien(key):
+                    geladen_merken(f"llm:{key}")
+                    return
+                raise EngineFehler(f"Laden abgebrochen (Code {proc.returncode}) — siehe {ORDNER / 'laden.log'}")
+            try:
+                requests.get(f"http://127.0.0.1:{PORT_LADEN}/health", timeout=2)
+                geladen_merken(f"llm:{key}")
+                return                                  # Anschluss offen = Download fertig
+            except requests.RequestException:
+                pass
+            jetzt_b = ordner_bytes(MODELL_ORDNER)
+            if jetzt_b != vorher:
+                vorher, geaendert = jetzt_b, time.time()
+            text, pz = ladestand(max(0, jetzt_b - anfang), erwartet, time.time() - geaendert < 10, time.time() - beginn)
+            fortschritt(text, pz)
+            time.sleep(1)
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+        log.close()
+
+
+def entfernen(key: str) -> int:
+    """Modelldatei(en) eines Antwort-Modells löschen (der Bildteil bleibt — andere Stufen desselben Modells nutzen ihn).
+    Hugging-Face-Ablage: Verweis und die Datei dahinter. → freigegebene Bytes."""
+    frei = 0
+    for f in gguf_dateien(key):
+        ziel = f.resolve() if f.is_symlink() else f
+        try:
+            frei += ziel.stat().st_size
+        except OSError:
+            pass
+        f.unlink(missing_ok=True)
+        if ziel != f:
+            ziel.unlink(missing_ok=True)
+    geladen_merken(f"llm:{key}", False)
+    return frei
 
 
 class Engine:
-    def __init__(self, modell_key: str, melden=print, plaetze: int | None = None):
+    def __init__(self, modell_key: str, melden=print, plaetze: int | None = None, port: int = PORT, pid_datei: Path = PID_DATEI):
         self.modell_key = modell_key if modell_key in MODELLE else next(iter(MODELLE))
         self.plaetze = plaetze or parallel_plaetze(ram_gb())
+        self.port, self.pid_datei = port, pid_datei
         self._start_sperre = threading.Lock()
         self.melden = melden
         self.proc: subprocess.Popen | None = None
-        self.log = ORDNER / "llama-server.log"
+        self.log = ORDNER / ("llama-server.log" if port == PORT else f"llama-server-{port}.log")
 
     @property
     def modell_name(self) -> str:
@@ -235,7 +337,7 @@ class Engine:
 
     def bereit(self) -> bool:
         try:
-            return requests.get(f"http://127.0.0.1:{PORT}/health", timeout=3).status_code == 200
+            return requests.get(f"http://127.0.0.1:{self.port}/health", timeout=3).status_code == 200
         except requests.RequestException:
             return False
 
@@ -262,7 +364,7 @@ class Engine:
     def _starten(self, warten_s: int, fortschritt) -> None:
         if self.proc and self.proc.poll() is None and self.bereit():
             return                                  # läuft schon — und zwar unseres, mit unserem Modell
-        uebrig_gebliebene_beenden(self.melden)
+        uebrig_gebliebene_beenden(self.melden, self.port, self.pid_datei)
         server = programm_laden(self.melden)
         MODELL_ORDNER.mkdir(parents=True, exist_ok=True)
         umgebung = {**os.environ, "LLAMA_CACHE": str(MODELL_ORDNER)}
@@ -275,10 +377,10 @@ class Engine:
         if self.plaetze > 1:
             self.melden(f"{self.plaetze} Fragen gleichzeitig (Arbeitsspeicher {ram_gb() or '?'} GB)")
         self.proc = subprocess.Popen(
-            [str(server), *startschalter(quelle, self.plaetze, MODELLE[self.modell_key].get("args", []))],
+            [str(server), *startschalter(quelle, self.plaetze, MODELLE[self.modell_key].get("args", []), self.port)],
             stdout=log, stderr=subprocess.STDOUT, env=umgebung, cwd=str(server.parent))
         try:
-            PID_DATEI.write_text(str(self.proc.pid))
+            self.pid_datei.write_text(str(self.proc.pid))
         except OSError:
             pass
         atexit.register(self.stoppen)               # auch bei Cmd+Q / Absturz der Oberfläche nicht weiterlaufen lassen
@@ -292,6 +394,8 @@ class Engine:
                 raise EngineFehler(f"Rechenprogramm beendet (Code {self.proc.returncode}) — siehe {self.log}")
             if self.bereit():
                 self.melden(f"{self.modell_name} ist bereit.")
+                if eigenes_modell(self.modell_key) is None:
+                    geladen_merken(f"llm:{self.modell_key}")
                 return
             jetzt_b = ordner_bytes(MODELL_ORDNER)
             if jetzt_b != vorher:
@@ -312,7 +416,7 @@ class Engine:
             except subprocess.TimeoutExpired:
                 self.proc.kill()
         if self.proc:
-            PID_DATEI.unlink(missing_ok=True)
+            self.pid_datei.unlink(missing_ok=True)
         self.proc = None
 
     def fragen(self, png: bytes, aufgabe: str, max_tokens: int) -> tuple[str, int, int]:
@@ -324,7 +428,7 @@ class Engine:
         anfrage = {"messages": nachricht, "max_tokens": max_tokens, "temperature": 0.1, "response_format": {"type": "json_object"}}
         if MODELLE[self.modell_key].get("denken_aus"):      # Qwen3.5: kein „Nachdenken“ vor der Antwort (sonst minutenlang)
             anfrage["chat_template_kwargs"] = {"enable_thinking": False}
-        r = requests.post(f"http://127.0.0.1:{PORT}/v1/chat/completions", timeout=1800, json=anfrage)
+        r = requests.post(f"http://127.0.0.1:{self.port}/v1/chat/completions", timeout=1800, json=anfrage)
         if r.status_code >= 400:
             raise EngineFehler(f"Modell: {r.text[:300]}")
         j = r.json()
@@ -339,7 +443,7 @@ class Engine:
                    "max_tokens": max_tokens, "temperature": 0.1, "response_format": {"type": "json_object"}}
         if MODELLE[self.modell_key].get("denken_aus"):
             anfrage["chat_template_kwargs"] = {"enable_thinking": False}
-        r = requests.post(f"http://127.0.0.1:{PORT}/v1/chat/completions", timeout=900, json=anfrage)
+        r = requests.post(f"http://127.0.0.1:{self.port}/v1/chat/completions", timeout=900, json=anfrage)
         if r.status_code >= 400:
             raise EngineFehler(f"Modell: {r.text[:300]}")
         return r.json()["choices"][0]["message"]["content"]
@@ -352,7 +456,7 @@ class Engine:
         if MODELLE[self.modell_key].get("denken_aus"):      # Qwen3.5: ohne „Nachdenken“ antworten
             anfrage["chat_template_kwargs"] = {"enable_thinking": False}
         text, ein, aus = "", 0, 0
-        with requests.post(f"http://127.0.0.1:{PORT}/v1/chat/completions", json=anfrage, stream=True, timeout=(10, 900)) as r:
+        with requests.post(f"http://127.0.0.1:{self.port}/v1/chat/completions", json=anfrage, stream=True, timeout=(10, 900)) as r:
             if r.status_code >= 400:
                 raise EngineFehler(f"Modell: {r.text[:300]}")
             r.encoding = "utf-8"

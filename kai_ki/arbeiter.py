@@ -22,7 +22,8 @@ def aufgabe_mit_texterkennung(aufgabe: str, ocr_text: str) -> str:
 class Arbeiter(threading.Thread):
     """Läuft im Hintergrund, solange die App offen ist. `melden(text)` und `erledigt(eintrag)` gehen an die Oberfläche."""
 
-    def __init__(self, kai: Kai, engine: Engine, melden=print, erledigt=lambda e: None, status=lambda s: None, sprecher=None, hoerer=None, quelle: str = ""):
+    def __init__(self, kai: Kai, engine: Engine, melden=print, erledigt=lambda e: None, status=lambda s: None, sprecher=None, hoerer=None,
+                 quelle: str = "", begonnen=lambda e: None):
         super().__init__(daemon=True)
         self.kai, self.engine = kai, engine
         self.halt = threading.Event()
@@ -32,6 +33,8 @@ class Arbeiter(threading.Thread):
         self.quelle = quelle                  # „Test“ / „Produktion“ — mehrere Verbindungen teilen Modell, Sprecher und Hörer
         self.melden, self.status = lebt(melden), lebt(status)
         self.erledigt = lebt(lambda e: erledigt({**e, "quelle": quelle}))
+        # Aktivität (0.1.27): was gerade läuft — {id, art, text, quelle}; beendet wird über erledigt
+        self.begonnen = lebt(lambda e: begonnen({**e, "quelle": quelle}))
         self.sprecher = sprecher or Sprecher()
         self.hoerer = hoerer or Hoerer()
 
@@ -91,6 +94,7 @@ class Arbeiter(threading.Thread):
     def sprechen(self, a: dict) -> None:
         """Text → Tonspur. Beim ersten Mal wird der Sprecher eingerichtet (einige Minuten) — der Stand geht an KAI."""
         self.status("spricht")
+        self.begonnen({"id": a["id"], "art": "sprechen", "text": (a.get("text") or "")[:80]})
         beginn, letzt = time.time(), [0.0]
 
         def fortschritt(text: str) -> None:
@@ -118,6 +122,7 @@ class Arbeiter(threading.Thread):
     def hoeren(self, a: dict) -> None:
         """Mikrofon im KI-Chat: Aufnahme (WAV) → Text. Beim ersten Mal wird Whisper eingerichtet — der Stand geht an KAI."""
         self.status("hoert")
+        self.begonnen({"id": a["id"], "art": "hoeren", "text": "Sprache erkennen"})
         beginn, letzt = time.time(), [0.0]
 
         def fortschritt(text: str) -> None:
@@ -140,6 +145,8 @@ class Arbeiter(threading.Thread):
         `kai` = Verbindung des Helfers, der den Auftrag geholt hat (sonst die des Hauptablaufs)."""
         kai = kai or self.kai
         self.status("chattet")
+        frage = next((str(m.get("content") or "") for m in reversed(a.get("nachrichten") or []) if m.get("role") == "user"), "")
+        self.begonnen({"id": a["id"], "art": "chat", "text": frage[:80]})
         beginn, letzt, weiter = time.time(), [0.0], [True]
 
         def beim_schreiben(text: str) -> bool:
@@ -153,7 +160,8 @@ class Arbeiter(threading.Thread):
             dauer = int((time.time() - beginn) * 1000)
             if weiter[0]:
                 kai.ergebnis(a["id"], text=text, dauer_ms=dauer, tokens_ein=ein, tokens_aus=aus)
-            self.erledigt({"id": a["id"], "dauer_s": dauer / 1000, "ok": True, "tokens": ein + aus, "art": "chat", "gestoppt": not weiter[0]})
+            self.erledigt({"id": a["id"], "dauer_s": dauer / 1000, "ok": True, "tokens": ein + aus, "tokens_ein": ein, "tokens_aus": aus,
+                           "art": "chat", "gestoppt": not weiter[0]})
         except KaiFehler:
             raise
         except Exception as e:  # noqa: BLE001 — Fehler an KAI melden, dort steht er im Chat
@@ -162,6 +170,7 @@ class Arbeiter(threading.Thread):
 
     def bearbeiten(self, a: dict) -> None:
         self.status("arbeitet")
+        self.begonnen({"id": a["id"], "art": "lesen", "text": "Seite lesen"})
         beginn = time.time()
         try:
             seiten = a.get("seiten") or []
@@ -173,9 +182,9 @@ class Arbeiter(threading.Thread):
             text = antwort_ergaenzen(text, ocr)
             dauer = int((time.time() - beginn) * 1000)
             self.kai.ergebnis(a["id"], text=text, dauer_ms=dauer, tokens_ein=ein, tokens_aus=aus)
-            self.erledigt({"id": a["id"], "dauer_s": dauer / 1000, "ok": True, "tokens": ein + aus})
+            self.erledigt({"id": a["id"], "dauer_s": dauer / 1000, "ok": True, "tokens": ein + aus, "tokens_ein": ein, "tokens_aus": aus, "art": "lesen"})
         except KaiFehler:
             raise
         except Exception as e:  # noqa: BLE001 — Fehler an KAI melden, dort steht er beim Lieferschein
             self.kai.ergebnis(a["id"], fehler=str(e)[:500], dauer_ms=int((time.time() - beginn) * 1000))
-            self.erledigt({"id": a["id"], "dauer_s": time.time() - beginn, "ok": False, "fehler": str(e)})
+            self.erledigt({"id": a["id"], "dauer_s": time.time() - beginn, "ok": False, "fehler": str(e), "art": "lesen"})

@@ -58,7 +58,7 @@ def test_zeit_kurz():
     assert verlauf.zeit_kurz("quatsch", h) == ""
 
 
-def test_chat_stimmen_vorgabe_und_hinweis(monkeypatch, tmp_path):
+def test_chat_stimmen_vorgabe_und_bedarf(monkeypatch, tmp_path):
     keys = [e["key"] for e in sprecher_wahl.CHAT_STIMMEN]
     assert keys[0] == "qwen3:weiblich" and len(set(keys)) == len(keys)
     # noch nichts gewählt: wie bisher (Stimmprobe bzw. Grundeinstellung), danach die eigene Wahl
@@ -67,27 +67,19 @@ def test_chat_stimmen_vorgabe_und_hinweis(monkeypatch, tmp_path):
     assert sprecher_wahl.chat_stimme_vorgabe({"chat_stimme": "/x.wav", "sprecher_modell": "qwen3"}) == "qwen3:probe"
     assert sprecher_wahl.chat_stimme_vorgabe({"chat_stimme_wahl": "qwen3:maennlich", "sprecher_modell": "chatterbox"}) == "qwen3:maennlich"
     assert sprecher_wahl.chat_stimme("unbekannt")["key"] == "qwen3:weiblich"
-    # Hinweis, was das erste Vorlesen noch lädt — nach den Dateien auf dem Mac
-    from kai_ki import sprecher_qwen
-    q = tmp_path / "qwen"
-    monkeypatch.setattr(sprecher_qwen, "QWEN", q); monkeypatch.setattr(sprecher_qwen, "MARKE", q / "marke")
-    monkeypatch.setattr(sprecher_qwen, "STIMMEN", q / "stimmen")
     frau = sprecher_wahl.chat_stimme("qwen3:weiblich"); probe = sprecher_wahl.chat_stimme("qwen3:probe")
-    assert sprecher_wahl.ladehinweis(frau) == "lädt beim ersten Vorlesen gut 9 GB"
-    assert sprecher_wahl.ladehinweis(probe) == "lädt beim ersten Vorlesen gut 4,5 GB"
-
-    def modell_ablegen(repo):
-        d = q / "hf" / "hub" / ("models--" + repo.replace("/", "--")) / "snapshots" / "1"
-        d.mkdir(parents=True); (d / "model.safetensors").write_bytes(b"x")
-    q.mkdir(); (q / "marke").write_text("ok"); modell_ablegen(sprecher_qwen.MODELL_KLON)
-    assert sprecher_wahl.ladehinweis(probe) == ""
-    assert sprecher_wahl.ladehinweis(frau) == "lädt beim ersten Vorlesen gut 4,5 GB"
-    modell_ablegen(sprecher_qwen.MODELL_ENTWURF)
-    assert sprecher_wahl.ladehinweis(frau) == "wird beim ersten Vorlesen einmal erzeugt"
-    (q / "stimmen").mkdir(); (q / "stimmen" / f"eingebaut-weiblich-{sprecher_qwen.STAND}.wav").write_bytes(b"RIFF")
-    assert sprecher_wahl.ladehinweis(frau) == ""
+    assert sprecher_wahl.braucht(frau) == ["qwen-klon", "qwen-entwurf"] and sprecher_wahl.braucht(probe) == ["qwen-klon"]
+    assert sprecher_wahl.braucht(sprecher_wahl.chat_stimme("chatterbox")) == ["chatterbox"]
+    # die Auswahl zeigt nur Geladenes (Peter 2026-12-02); eine schon erzeugte eingebaute Stimme braucht das Entwurfsmodell nicht mehr
+    from kai_ki import modelle, sprecher_qwen
+    da = {"qwen-klon"}
+    monkeypatch.setattr(modelle, "auf_dem_mac", lambda mid: mid in da)
+    monkeypatch.setattr(sprecher_qwen, "STIMMEN", tmp_path / "stimmen")
+    assert sprecher_wahl.stimme_da(probe) and not sprecher_wahl.stimme_da(frau)
+    (tmp_path / "stimmen").mkdir(); (tmp_path / "stimmen" / f"eingebaut-weiblich-{sprecher_qwen.STAND}.wav").write_bytes(b"RIFF")
+    assert sprecher_wahl.stimme_da(frau)
     assert sprecher_wahl.chat_stimme_name(frau) == "Frauenstimme · Qwen3-TTS"
-    assert sprecher_wahl.chat_stimme_name(probe, "x") == "Eigene Stimmprobe · Qwen3-TTS — x"
+    assert sprecher_wahl.chat_stimme_name(sprecher_wahl.chat_stimme("chatterbox")) == "Chatterbox-Stimme"
 
 
 # ---------- Fenster ----------
@@ -133,7 +125,9 @@ def test_chatfenster_verlauf_und_stimme(ordner, monkeypatch):
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from PySide6.QtWidgets import QApplication
     app = QApplication.instance() or QApplication([])
+    import kai_ki.chatfenster as cf
     from kai_ki.chatfenster import MARKIERUNG, ChatFenster
+    monkeypatch.setattr(cf, "stimme_da", lambda e: True)
     eng, sp = EngineAttrappe(), SprecherAttrappe()
     cfg = einstellungen.laden(); gespeichert = []
     c = ChatFenster(lambda: eng, lambda: None, lambda: sp, cfg, lambda x: gespeichert.append(dict(x)))
@@ -165,7 +159,7 @@ def test_chatfenster_verlauf_und_stimme(ordner, monkeypatch):
         c.liste.fragen = lambda *_: True; c.liste.loeschen(alt)
         assert verlauf.laden(alt) is None and c.gid is None and c.liste.liste.count() == 0
         # Stimme unten: eigene Wahl des Chats, geht so an den Sprecher
-        i = c.stimme_wahl.findData("qwen3:weiblich"); c.stimme_wahl.setCurrentIndex(i)
+        c.auswahlen_fuellen(); i = c.stimme_wahl.findData("qwen3:weiblich"); c.stimme_wahl.setCurrentIndex(i); c.stimme_wahl.activated.emit(i)
         assert cfg["chat_stimme_wahl"] == "qwen3:weiblich" and not c.probe_knopf.isVisibleTo(c)
         assert "sprecher_modell" not in cfg                     # Grundeinstellung für KAI bleibt unberührt
         c.vorlesen("Hallo"); assert warten(app, lambda: sp.aufrufe)
@@ -173,7 +167,7 @@ def test_chatfenster_verlauf_und_stimme(ordner, monkeypatch):
         assert warten(app, lambda: c.vorlesen_knopf.isEnabled())
         # eigene Stimmprobe: ohne Datei kein Vorlesen, mit Datei geht sie mit
         monkeypatch.setattr("kai_ki.chatfenster.QFileDialog.getOpenFileName", lambda *a, **k: ("", ""))
-        c.stimme_wahl.setCurrentIndex(c.stimme_wahl.findData("chatterbox:probe"))
+        k = c.stimme_wahl.findData("chatterbox:probe"); c.stimme_wahl.setCurrentIndex(k); c.stimme_wahl.activated.emit(k)
         assert c.probe_knopf.isVisibleTo(c) and c.probe_knopf.text() == "Stimmprobe wählen …"
         n = len(sp.aufrufe); c.vorlesen("Hallo"); app.processEvents()
         assert len(sp.aufrufe) == n and "erst eine Datei" in c.hinweis.text()

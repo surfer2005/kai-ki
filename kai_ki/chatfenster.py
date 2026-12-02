@@ -28,7 +28,8 @@ from .engine import chat_nachrichten
 from .gespraech import system_text, verlauf_markdown, vorlese_text, wav_aus_pcm
 from .gespraechsliste import GespraechsListe
 from .seite import texterkennung, zu_png
-from .sprecher_wahl import CHAT_STIMMEN, chat_stimme, chat_stimme_name, chat_stimme_vorgabe, ladehinweis
+from . import modelle
+from .sprecher_wahl import CHAT_STIMMEN, chat_stimme, chat_stimme_name, chat_stimme_vorgabe, stimme_da
 
 LEER = ("## Wie kann ich helfen?\n\n*Allgemeiner Chat mit der KI auf diesem Mac — ohne Netz und ohne KAI-Daten. "
         "Fragen zu Meldungen, Bordbüchern, Rechnungen … stellst du im KI-Chat in KAI (Knopf oben rechts). "
@@ -45,6 +46,7 @@ class ChatBote(QObject):
     vorgelesen = Signal(str)         # Fehler (leer = fertig)
     hinweis = Signal(str)
     titel = Signal(str, str)         # Gesprächs-ID, Titel von der KI
+    tokens = Signal(int, int, float)  # Tokens hinein, heraus, Sekunden (Aktivität)
 
 
 class Eingabe(QPlainTextEdit):
@@ -77,9 +79,14 @@ def rund(text: str, tip: str) -> QToolButton:
 
 
 class ChatFenster(QWidget):
-    def __init__(self, engine_holen, hoerer_holen, sprecher_holen, cfg: dict, speichern):
+    zu_modellen = Signal()                   # „Weitere … laden“ → Einstellungen → Modelle auf diesem Mac
+
+    def __init__(self, engine_holen, hoerer_holen, sprecher_holen, cfg: dict, speichern, modelle_info=None, protokoll=None):
         super().__init__()
-        self.engine_holen = engine_holen         # () → Engine oder None
+        self.engine_holen = engine_holen         # () → Engine (startet der Chat beim ersten Senden selbst)
+        self.modelle_info = modelle_info or (lambda: [])   # () → [(Text, key, wählbar)] fürs Antwort-Modell
+        self.protokoll = protokoll               # Aktivität (Chat auf diesem Mac mit Tokens)
+        self._nr = 0
         self.hoerer_holen = hoerer_holen         # () → Hoerer (Whisper)
         self.sprecher_holen = sprecher_holen     # () → Sprecher (Chatterbox)
         self.cfg, self.cfg_speichern = cfg, speichern
@@ -94,6 +101,7 @@ class ChatFenster(QWidget):
         self.bote.text.connect(self.zeigen_laufend); self.bote.fertig.connect(self.antwort_fertig)
         self.bote.erkannt.connect(self.erkannt); self.bote.hinweis.connect(lambda t: self.hinweis.setText(t))
         self.bote.vorgelesen.connect(self.vorgelesen); self.bote.titel.connect(self.titel_bekommen)
+        self.bote.tokens.connect(self.tokens_merken)
 
         # Gesprächsliste für die Seitenleiste (die App hängt sie unter die Seiten)
         self.liste = GespraechsListe()
@@ -113,8 +121,20 @@ class ChatFenster(QWidget):
         self.kai_knopf = QToolButton(); self.kai_knopf.setText("KI-Chat in KAI öffnen"); self.kai_knopf.setObjectName("kaiknopf")
         self.kai_knopf.setToolButtonStyle(Qt.ToolButtonTextBesideIcon); self.kai_knopf.setCursor(Qt.PointingHandCursor)
         self.kai_knopf.setToolTip("Fragen mit KAI-Daten: öffnet den KI-Chat in KAI im Browser"); self.kai_knopf.clicked.connect(self.kai_oeffnen)
-        kopf.addLayout(kt, 1); kopf.addWidget(self.kai_knopf, 0, Qt.AlignTop)
+        # Antwort-Modell des Chats (0.1.27): nur Geladenes; ein eigenes nur, wenn es neben dem KAI-Modell Platz hat
+        ml = QLabel("Antwort-Modell"); ton(ml, "leise")
+        self.modell_wahl = QComboBox(); self.modell_wahl.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.modell_wahl.setMinimumContentsLength(22); self.modell_wahl.view().setMinimumWidth(440)
+        self.modell_wahl.setToolTip("Welches Modell im Chat antwortet. „Wie KAI-Dienst“ nimmt das Modell aus Einstellungen → KAI-Dienst.")
+        self.modell_wahl.activated.connect(self.modell_gewaehlt)
+        # Zeile 1: Titel + KI-Chat in KAI; Zeile 2: „Allgemeiner Chat … ohne KAI-Daten“ (muss immer ganz zu lesen sein) + Antwort-Modell
+        kt.removeWidget(self.markierung)
+        kopf.addLayout(kt, 1); kopf.addWidget(self.kai_knopf, 0, Qt.AlignVCenter)
         lay.addLayout(kopf)
+        z2 = QHBoxLayout(); z2.setSpacing(8)
+        self.markierung.setWordWrap(True); self.markierung.setMinimumWidth(200)
+        z2.addWidget(self.markierung, 1); z2.addWidget(ml, 0, Qt.AlignVCenter); z2.addWidget(self.modell_wahl, 0, Qt.AlignVCenter)
+        lay.addLayout(z2)
         self.anzeige = QTextBrowser(); self.anzeige.setOpenExternalLinks(False); self.anzeige.setObjectName("chatverlauf")
         self.anzeige.setMarkdown(LEER)
         lay.addWidget(self.anzeige, 1)
@@ -143,14 +163,13 @@ class ChatFenster(QWidget):
         sl = QLabel("Stimme"); ton(sl, "leise")
         self.stimme_wahl = StimmenWahl(); self.stimme_wahl.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.stimme_wahl.setMinimumContentsLength(24); self.stimme_wahl.view().setMinimumWidth(470)
-        self.stimmen_fuellen()
-        self.stimme_wahl.currentIndexChanged.connect(self.stimme_gewechselt)
+        self.stimme_wahl.activated.connect(self.stimme_gewechselt)
         self.probe_knopf = QToolButton(); self.probe_knopf.setToolButtonStyle(Qt.ToolButtonTextBesideIcon); self.probe_knopf.setIconSize(QSize(14, 14))
         self.probe_knopf.setToolTip("Eigene Stimmprobe (WAV/MP3/M4A, 10–30 s, deutsch gesprochen) wählen"); self.probe_knopf.clicked.connect(self.probe_waehlen)
         vz.addWidget(self.vorlesen_knopf); vz.addWidget(self.auto_vorlesen); vz.addStretch()
         vz.addWidget(sl); vz.addWidget(self.stimme_wahl); vz.addWidget(self.probe_knopf)
         lay.addLayout(vz)
-        self.probe_beschriften(); self.symbole_auffrischen()
+        self.auswahlen_fuellen(); self.symbole_auffrischen()
         self.stil(False); self.hoehe_anpassen()
         self.uhr = QTimer(self); self.uhr.timeout.connect(self.aufnahme_zeit)
 
@@ -271,9 +290,11 @@ class ChatFenster(QWidget):
         if self.laeuft or self.aufnahme or (not text and not self.anhang):
             return
         engine = self.engine_holen()
-        if not engine or not engine.bereit():
-            self.hinweis.setText("Das Modell läuft nicht — im Reiter „Gerät“ auf „Starten“ und warten, bis „bereit“ dasteht.")
-            return
+        if not engine:
+            self.hinweis.setText("Kein Antwort-Modell auf dem Mac — unter „Weitere Modelle laden …“ eines laden."); return
+        if not engine.bereit() and not modelle.auf_dem_mac(f"llm:{engine.modell_key}"):
+            self.hinweis.setText(f"{engine.modell_name} liegt noch nicht auf dem Mac — es lädt unter Einstellungen → Modelle "
+                                 "(Stand in der Aktivität)."); return
         frage = {"role": "user", "content": text or "Was steht in diesem Anhang? Fasse das Wichtigste zusammen."}
         if self.anhang:
             frage["anhang"] = self.anhang["name"]; frage["seiten"] = [{"data": self.anhang["data"], "mime": self.anhang["mime"]}]
@@ -283,6 +304,9 @@ class ChatFenster(QWidget):
         self.senden_knopf.setText("■"); self.senden_knopf.setToolTip("Antwort stoppen"); self.senden_knopf.setEnabled(True)
         self.plus.setEnabled(False); self.mikro.setEnabled(False)
         self.zeigen_laufend("")
+        self._nr += 1; self._schluessel = f"mac:{self._nr}"; self._beginn = time.time()
+        if self.protokoll:
+            self.protokoll.begonnen(self._schluessel, "Chat (Mac)", "chat_mac", frage["content"][:80])
         threading.Thread(target=self._rechnen, args=(engine,), daemon=True).start()
 
     def _rechnen(self, engine):
@@ -293,6 +317,10 @@ class ChatFenster(QWidget):
                 letzt[0] = time.time(); self.bote.text.emit(t)
             return self.weiter
         try:
+            if not engine.bereit():                   # erstes Senden: Modell starten (Stand im Hinweis)
+                self.bote.hinweis.emit(f"{engine.modell_name} wird gestartet …")
+                engine.starten(fortschritt=lambda t, _p: self.bote.hinweis.emit(t))
+                self.bote.hinweis.emit("")
             # Anhänge nur an der jüngsten Frage mit Anhang mitschicken (Kontext des Modells ist klein)
             verlauf = [{"role": "system", "content": system_text()}]
             letzte_mit = max((i for i, m in enumerate(self.nachrichten) if m.get("seiten")), default=-1)
@@ -302,7 +330,8 @@ class ChatFenster(QWidget):
                     e["seiten"] = m["seiten"]
                 verlauf.append(e)
             n = chat_nachrichten(verlauf, bild=lambda s: zu_png(s["data"], s.get("mime", "image/jpeg")), ocr=texterkennung)
-            text, _ein, _aus = engine.chat(n, 1500, 0.4, beim_schreiben)
+            text, ein, aus = engine.chat(n, 1500, 0.4, beim_schreiben)
+            self.bote.tokens.emit(int(ein or 0), int(aus or 0), time.time() - self._beginn)
             self.bote.fertig.emit(text, "")
         except Exception as e:  # noqa: BLE001
             self.bote.fertig.emit("", str(e))
@@ -311,7 +340,15 @@ class ChatFenster(QWidget):
         self.anzeige.setMarkdown(verlauf_markdown(self.nachrichten, t))
         sb = self.anzeige.verticalScrollBar(); sb.setValue(sb.maximum())
 
+    def tokens_merken(self, ein: int, aus: int, sek: float):
+        self._tokens = (ein, aus, sek)
+
     def antwort_fertig(self, text: str, fehler: str):
+        if self.protokoll and getattr(self, "_schluessel", None):
+            ein, aus, sek = getattr(self, "_tokens", None) or (0, 0, time.time() - self._beginn)
+            self.protokoll.beendet(self._schluessel, {"von": "Chat (Mac)", "art": "chat_mac", "ok": not fehler, "dauer_s": sek,
+                                                      "tokens_ein": ein, "tokens_aus": aus, "fehler": fehler, "gestoppt": not self.weiter})
+            self._schluessel = None; self._tokens = None
         if fehler:
             self.hinweis.setText(f"Fehler: {fehler}")
         if text.strip():
@@ -330,26 +367,39 @@ class ChatFenster(QWidget):
             self.vorlesen(text)
 
     # ---------- Vorlesen ----------
-    def stimmen_fuellen(self):
-        """Auswahl „Stimme“: alle Stimmen beider Sprecher; was noch nicht auf dem Mac liegt, steht mit Hinweis da."""
-        self.stimme_wahl.blockSignals(True); self.stimme_wahl.clear()
-        for i, e in enumerate(CHAT_STIMMEN):
-            hinweis = ladehinweis(e)
-            self.stimme_wahl.addItem(chat_stimme_name(e, hinweis), e["key"])
-            self.stimme_wahl.setItemData(i, chat_stimme_name(e, ""), KURZ); self.stimme_wahl.setItemData(i, hinweis, Qt.ToolTipRole)
-        self.stimme_wahl.setCurrentIndex(max(0, self.stimme_wahl.findData(chat_stimme_vorgabe(self.cfg))))
-        self.stimme_wahl.blockSignals(False); self.stimme_tipp()
+    WEITERE = "__laden"
 
-    def stimme_tipp(self):
-        hinweis = self.stimme_wahl.currentData(Qt.ToolTipRole)
-        self.stimme_wahl.setToolTip("Stimme für „Vorlesen“ in diesem Chat — Sprechaufträge aus KAI nutzen die Grundeinstellung unter "
-                                    "„Gerät“." + (f"\nDiese Stimme {hinweis}." if hinweis else "\nLiegt schon auf diesem Mac."))
+    def auswahlen_fuellen(self):
+        """Antwort-Modell und Stimme: nur, was auf dem Mac liegt (Peter 2026-12-02), als letzter Eintrag „Weitere … laden“."""
+        self.modell_wahl.blockSignals(True); self.modell_wahl.clear()
+        for text, key, ok in self.modelle_info():
+            self.modell_wahl.addItem(text, key)
+            if not ok:
+                self.modell_wahl.model().item(self.modell_wahl.count() - 1).setEnabled(False)
+        self.modell_wahl.addItem("Weitere Modelle laden …", self.WEITERE)
+        i = self.modell_wahl.findData(self.cfg.get("chat_modell") or "")
+        self.modell_wahl.setCurrentIndex(i if i >= 0 and self.modell_wahl.model().item(i).isEnabled() else 0)
+        self.modell_wahl.blockSignals(False)
+        self.stimme_wahl.blockSignals(True); self.stimme_wahl.clear()
+        for e in CHAT_STIMMEN:
+            if stimme_da(e):
+                self.stimme_wahl.addItem(chat_stimme_name(e), e["key"])
+        self.stimme_wahl.addItem("Weitere Stimmen laden …", self.WEITERE)
+        i = self.stimme_wahl.findData(chat_stimme_vorgabe(self.cfg))
+        self.stimme_wahl.setCurrentIndex(i if i >= 0 else 0)
+        self.stimme_wahl.blockSignals(False)
+        self.probe_beschriften()
+
+    def modell_gewaehlt(self):
+        if self.modell_wahl.currentData() == self.WEITERE:
+            self.auswahlen_fuellen(); self.zu_modellen.emit(); return
+        self.cfg["chat_modell"] = self.modell_wahl.currentData() or None; self.cfg_speichern(self.cfg)
 
     def stimme_gewechselt(self):
+        if self.stimme_wahl.currentData() == self.WEITERE:
+            self.auswahlen_fuellen(); self.zu_modellen.emit(); return
         self.cfg["chat_stimme_wahl"] = self.stimme_wahl.currentData(); self.cfg_speichern(self.cfg)
-        self.probe_beschriften(); self.stimme_tipp()
-        hinweis = self.stimme_wahl.currentData(Qt.ToolTipRole)
-        self.hinweis.setText(f"{self.stimme_wahl.currentData(KURZ)}: {hinweis}." if hinweis else "")
+        self.probe_beschriften()
         if chat_stimme(self.cfg["chat_stimme_wahl"]).get("probe") and not self.probe_pfad():
             self.probe_waehlen()
 
@@ -358,6 +408,8 @@ class ChatFenster(QWidget):
         return Path(p) if p and Path(p).exists() else None
 
     def probe_beschriften(self):
+        if self.stimme_wahl.currentData() in (None, self.WEITERE):
+            self.probe_knopf.setVisible(False); return
         e = chat_stimme(self.stimme_wahl.currentData())
         self.probe_knopf.setVisible(bool(e.get("probe")))
         p = self.probe_pfad()
@@ -379,6 +431,8 @@ class ChatFenster(QWidget):
             self.hinweis.setText("Noch keine Antwort zum Vorlesen.")
 
     def vorlesen(self, text: str):
+        if self.stimme_wahl.currentData() in (None, self.WEITERE):
+            self.hinweis.setText("Noch keine Stimme auf dem Mac — unter „Weitere Stimmen laden …“ eine laden."); return
         e = chat_stimme(self.stimme_wahl.currentData())
         if e.get("probe") and not self.probe_pfad():
             self.hinweis.setText("Für „Eigene Stimmprobe“ erst eine Datei wählen (Knopf neben der Stimme)."); return
@@ -402,7 +456,6 @@ class ChatFenster(QWidget):
     def vorgelesen(self, fehler: str):
         self.vorlesen_knopf.setEnabled(True); self.vorlesen_knopf.setText("Vorlesen")
         self.hinweis.setText(f"Vorlesen fehlgeschlagen: {fehler}" if fehler else "Wird abgespielt — „Vorlesen“ noch einmal klicken hält an.")
-        self.stimmen_fuellen()                    # inzwischen Geladenes verliert seinen Hinweis
 
     # ---------- Mikrofon ----------
     def mikro_klick(self):

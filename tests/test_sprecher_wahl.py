@@ -44,7 +44,25 @@ class Attrappe:
         return b"RIFF", 1.5
 
 
+def test_auftrag_ohne_geladenes_modell_laedt_nicht_still(monkeypatch, tmp_path):
+    """0.1.27: verlangt ein Auftrag (z. B. Vertonen der Erklärvideos) einen Sprecher, der nicht auf dem Mac liegt, kommt eine klare
+    Meldung statt eines stillen Downloads von mehreren GB."""
+    from kai_ki import modelle, sprecher_qwen
+    monkeypatch.setattr(sprecher_qwen, "STIMMEN", tmp_path)
+    da = {"chatterbox", "qwen-klon"}
+    monkeypatch.setattr(modelle, "auf_dem_mac", lambda mid: mid in da)
+    assert sprecher_wahl.fehlt("chatterbox", False, None) == []
+    assert sprecher_wahl.fehlt("qwen3", True, None) == []                              # mit Stimmprobe reicht das Grundmodell
+    assert sprecher_wahl.fehlt("qwen3", False, "weiblich") == ["qwen-entwurf"]         # eingebaute Stimme braucht den Entwurf
+    (tmp_path / f"eingebaut-weiblich-{sprecher_qwen.STAND}.wav").write_bytes(b"RIFF")
+    assert sprecher_wahl.fehlt("qwen3", False, "weiblich") == []                       # … außer sie wurde schon erzeugt
+    w = SprecherWahl({"sprecher_modell": "chatterbox"})
+    with pytest.raises(sprecher_wahl.SprecherFehler, match="Qwen3-TTS eingebaute Stimmen .* liegt nicht auf diesem Mac"):
+        w.sprechen("Hallo", "de", modell="qwen3", eingebaut="maennlich")
+
+
 def test_sprecherwahl_leitet_um_und_gibt_speicher_frei(monkeypatch, tmp_path):
+    monkeypatch.setattr(sprecher_wahl, "fehlt", lambda *a: [])
     cfg = {"sprecher_modell": "chatterbox", "sprecher_stimme": "weiblich"}
     w = SprecherWahl(cfg)
     cb, qw = Attrappe(), Attrappe()

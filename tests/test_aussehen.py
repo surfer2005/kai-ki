@@ -51,17 +51,23 @@ def test_symbole_in_beiden_modi(app):
 
 
 def test_seitenleiste_wie_reiter(app, tmp_path, monkeypatch):
+    """0.1.27 (Klick-Dummy): Chat · Aktivität · Training · Aufräumen, ganz unten Einstellungen; KAI-Dienst wirkt erst mit „Speichern“;
+    Wischen über ein Auswahlfeld ändert nichts."""
     monkeypatch.setenv("KAI_KI_ORDNER", str(tmp_path))
-    from kai_ki import einstellungen
+    from kai_ki import einstellungen, modelle
     monkeypatch.setattr(einstellungen, "ORDNER", tmp_path)
     monkeypatch.setattr(einstellungen, "DATEI", tmp_path / "einstellungen.json")
+    monkeypatch.setattr(modelle, "auf_dem_mac", lambda mid: mid in ("chatterbox", "qwen-klon", "qwen-entwurf", "whisper", "llm:qwen35-9b"))
     from kai_ki.app import Fenster
     f = Fenster(); f.show(); app.processEvents()
     try:
         r = f.centralWidget()
-        assert [r.tabText(i) for i in range(r.count())] == ["Gerät", "Chat", "Training", "Aufräumen"]
+        assert [r.tabText(i) for i in range(r.count())] == ["Chat", "Aktivität", "Training", "Aufräumen", "Einstellungen"]
+        assert r.currentIndex() == 0
+        r.setCurrentIndex(f.einstellungen_index); app.processEvents()
+        assert r.stapel.currentIndex() == 4 and r.nav_unten.currentRow() == 0 and r.nav.currentRow() == -1
         r.setCurrentIndex(1); app.processEvents()
-        assert r.currentIndex() == 1 and r.stapel.currentIndex() == 1
+        assert r.stapel.currentIndex() == 1 and r.nav.currentRow() == 1 and r.nav_unten.currentRow() == -1
         # Umschalten über die Leiste speichert den Modus und färbt sofort um
         r.modus_knoepfe["dunkel"].click(); app.processEvents()
         assert f.cfg["aussehen"] == "dunkel" and einstellungen.laden()["aussehen"] == "dunkel"
@@ -69,12 +75,27 @@ def test_seitenleiste_wie_reiter(app, tmp_path, monkeypatch):
         assert app.palette().color(app.palette().ColorRole.Window).name().upper() == "#101613"
         r.modus_knoepfe["hell"].click(); app.processEvents()
         assert f.cfg["aussehen"] == "hell"
-        # Sprechen: Qwen3-TTS wählen → eingebaute Stimme wählbar, beides gespeichert
-        assert not f.stimme_wahl.isEnabled()
-        f.sprecher_wahl.setCurrentIndex(f.sprecher_wahl.findData("qwen3")); app.processEvents()
-        assert f.cfg["sprecher_modell"] == "qwen3" and f.stimme_wahl.isEnabled() and "Qwen3-TTS" in f.sprecher_hilfe.text()
-        f.stimme_wahl.setCurrentIndex(f.stimme_wahl.findData("weiblich")); app.processEvents()
-        assert einstellungen.laden()["sprecher_stimme"] == "weiblich"
-        assert f.sprecher_holen().modell() == "qwen3"
+        # KAI-Dienst: nur Geladenes zur Wahl (+ „Weitere … laden“), wirkt erst mit „Speichern“
+        modelle_text = [f.modell.itemText(i) for i in range(f.modell.count())]
+        assert modelle_text[0].startswith("Qwen3.5 9B") and modelle_text[-1] == "Weitere Modelle laden …" and len(modelle_text) == 2
+        assert not f.speichern_knopf.isEnabled() and f.speichern_knopf.text() == "✓ Gespeichert"
+        i = f.sprecher_wahl.findData("qwen3"); f.sprecher_wahl.setCurrentIndex(i); f.sprecher_wahl.activated.emit(i)
+        j = f.stimme_wahl.findData("weiblich"); f.stimme_wahl.setCurrentIndex(j); f.stimme_wahl.activated.emit(j); app.processEvents()
+        assert f.cfg.get("sprecher_modell", "chatterbox") == "chatterbox"          # noch nicht gespeichert
+        assert f.speichern_knopf.isEnabled() and f.gespeichert.text() == "Nicht gespeichert" and f.stimme_wahl.isEnabled()
+        f.speichern_knopf.click(); app.processEvents()
+        assert einstellungen.laden()["sprecher_modell"] == "qwen3" and einstellungen.laden()["sprecher_stimme"] == "weiblich"
+        assert not f.speichern_knopf.isEnabled() and f.sprecher_holen().modell() == "qwen3"
+        # „Weitere Sprecher laden …“ führt zu Einstellungen → Modelle
+        r.setCurrentIndex(0); k = f.sprecher_wahl.findData(f.WEITERE); f.sprecher_wahl.setCurrentIndex(k); f.sprecher_wahl.activated.emit(k)
+        app.processEvents()
+        assert r.currentIndex() == f.einstellungen_index and f.sprecher_wahl.currentData() == "qwen3"
+        # Wischen über ein Auswahlfeld ändert nichts (02.12.: so wurde das KAI-Modell versehentlich umgestellt)
+        from PySide6.QtCore import QPoint, QPointF, Qt
+        from PySide6.QtGui import QWheelEvent
+        vorher = f.sprecher_wahl.currentIndex()
+        ev = QWheelEvent(QPointF(5, 5), QPointF(5, 5), QPoint(0, 0), QPoint(0, -120), Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
+        app.sendEvent(f.sprecher_wahl, ev); app.processEvents()
+        assert f.sprecher_wahl.currentIndex() == vorher
     finally:
         f.tray.hide(); f.hide(); f.deleteLater(); app.processEvents()

@@ -1,0 +1,168 @@
+"""Modelle auf diesem Mac (0.1.27, Peter 2026-12-02, Klick-Dummy https://claude.ai/artifact/7TKBuHUbg7i4PK97y6vAEA): EINE Liste
+von allem, was die App lädt — Antwort-Modelle (llama.cpp), Sprecher (Qwen3-TTS, Chatterbox) und das Hören (Whisper) — mit Größe,
+Stand und den Wegen zum Laden und Entfernen. Regel (Peter): Auswahlfelder zeigen NUR, was hier „auf dem Mac“ ist; geladen wird
+nur über „Laden“ in Einstellungen → Modelle (im Hintergrund, KAI und Chat rechnen weiter)."""
+import os
+import shutil
+import subprocess
+import threading
+import time
+from pathlib import Path
+
+from . import engine
+from .einstellungen import MODELLE, geladen_liste, geladen_merken, modelle_verfuegbar
+
+TTS_GB = 4.5                         # Qwen3-TTS 1.7B bf16 je Modell (Hugging Face, mlx-community, gut 4,5 GB)
+
+
+def antwort_eintraege() -> list[dict]:
+    raus = []
+    for k, m in modelle_verfuegbar().items():
+        raus.append({"id": f"llm:{k}", "key": k, "gruppe": "Antworten", "name": m["name"], "groesse": m.get("groesse", ""),
+                     "gb": (m.get("bytes") or 0) / 1e9, "ram": m.get("ram"), "eigen": bool(m.get("datei"))})
+    return raus
+
+
+def eintraege() -> list[dict]:
+    """Alle Modelle in der Reihenfolge der Anzeige."""
+    return antwort_eintraege() + [
+        {"id": "qwen-klon", "gruppe": "Sprechen", "name": "Qwen3-TTS (mit Stimmprobe)", "groesse": "ca. 4,5 GB", "gb": TTS_GB},
+        {"id": "qwen-entwurf", "gruppe": "Sprechen", "name": "Qwen3-TTS eingebaute Stimmen (Frau, Mann)", "groesse": "ca. 4,5 GB", "gb": TTS_GB},
+        {"id": "chatterbox", "gruppe": "Sprechen", "name": "Chatterbox", "groesse": "", "gb": 0},
+        {"id": "whisper", "gruppe": "Hören", "name": "Whisper (Spracherkennung, Mikrofon)", "groesse": "ca. 1,6 GB", "gb": 1.6},
+    ]
+
+
+def eintrag(mid: str) -> dict | None:
+    return next((e for e in eintraege() if e["id"] == mid), None)
+
+
+def _hf_da(ordner: Path, repo: str) -> bool:
+    """Liegt ein Modell im Hugging-Face-Zwischenspeicher (…/hub/models--org--name) eines Sprechers/Hörers?"""
+    d = ordner / "hub" / ("models--" + repo.replace("/", "--"))
+    if not d.exists():
+        return False
+    return any(f.suffix in (".safetensors", ".npz") for f in d.rglob("*") if not f.name.endswith(".incomplete"))
+
+
+def auf_dem_mac(mid: str) -> bool:
+    if mid.startswith("llm:"):
+        return engine.auf_dem_mac(mid[4:])
+    return _da(mid) or mid in geladen_liste()
+
+
+def _da(mid: str) -> bool:
+    if mid in ("qwen-klon", "qwen-entwurf"):
+        from . import sprecher_qwen as q
+        repo = q.MODELL_KLON if mid == "qwen-klon" else q.MODELL_ENTWURF
+        return q.MARKE.exists() and _hf_da(q.QWEN / "hf", repo)
+    if mid == "chatterbox":
+        from . import sprecher as c
+        hf = c.SPRECHER / "hf"
+        return c.MARKE.exists() and hf.exists() and any(hf.iterdir())
+    if mid == "whisper":
+        from . import hoerer as h
+        return h.MARKE.exists() and _hf_da(h.HOERER / "hf", h.MODELL)
+    return False
+
+
+def passt(e: dict, ram: int | None) -> bool:
+    """Trägt dieser Mac das Modell überhaupt (Mac-mini-Modelle brauchen mehr Arbeitsspeicher)?"""
+    return not e.get("ram") or (ram or 0) >= e["ram"]
+
+
+def parallel_passt(kai_key: str, chat_key: str, ram: int | None) -> bool:
+    """Darf der Chat ein EIGENES Antwort-Modell neben dem des KAI-Dienstes laufen lassen? Beide Modelle + 14 GB für Fragen,
+    Sprecher und System — auf dem MacBook Air (16 GB) nie, auf dem Mac mini (64 GB) meist."""
+    if not ram:
+        return False
+    gb = lambda k: (MODELLE.get(k, {}).get("bytes") or 0) / 1e9  # noqa: E731
+    ram_chat = MODELLE.get(chat_key, {}).get("ram") or 0
+    return ram >= gb(kai_key) + gb(chat_key) + 14 and ram >= ram_chat
+
+
+def _snapshot(python: Path, hf_home: Path, repo: str, fortschritt, erwartet_gb: float, halt: threading.Event) -> None:
+    """Modell eines Sprechers/Hörers mit dessen eigener Python-Umgebung herunterladen (huggingface_hub — genau der Zwischenspeicher,
+    den mlx-audio bzw. mlx-whisper beim Start benutzt)."""
+    code = "import sys\nfrom huggingface_hub import snapshot_download\nsnapshot_download(sys.argv[1])\n"
+    hf_home.mkdir(parents=True, exist_ok=True)
+    anfang = engine.ordner_bytes(hf_home)
+    proc = subprocess.Popen([str(python), "-c", code, repo], env={**os.environ, "HF_HOME": str(hf_home)},
+                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    try:
+        while proc.poll() is None:
+            if halt.is_set():
+                proc.terminate(); raise RuntimeError("abgebrochen")
+            neu = max(0, engine.ordner_bytes(hf_home) - anfang)
+            pz = min(99, int(neu * 100 / (erwartet_gb * 1e9))) if erwartet_gb else 0
+            fortschritt(f"Download {neu / 1e9:.1f} von ca. {erwartet_gb:.1f} GB ({pz} %)".replace(".", ","), pz)
+            time.sleep(1)
+        if proc.returncode != 0:
+            raise RuntimeError("Download fehlgeschlagen: " + (proc.stderr.read() or "")[-400:])
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+
+
+def laden(mid: str, fortschritt=lambda text, prozent: None, halt: threading.Event | None = None) -> None:
+    """Ein Modell auf den Mac holen — ohne es zu starten (nur Laden, im Hintergrund)."""
+    halt = halt or threading.Event()
+    melden = lambda t: fortschritt(t, None)  # noqa: E731
+    if auf_dem_mac(mid):
+        return
+    if mid.startswith("llm:"):
+        engine.herunterladen(mid[4:], fortschritt=fortschritt, halt=halt, melden=melden)
+    elif mid in ("qwen-klon", "qwen-entwurf"):
+        from . import sprecher_qwen as q
+        q.einrichten(melden)
+        _snapshot(q.PYTHON, q.QWEN / "hf", q.MODELL_KLON if mid == "qwen-klon" else q.MODELL_ENTWURF, fortschritt, TTS_GB, halt)
+    elif mid == "whisper":
+        from . import hoerer as h
+        h.einrichten(melden)
+        _snapshot(h.PYTHON, h.HOERER / "hf", h.MODELL, fortschritt, 1.6, halt)
+    elif mid == "chatterbox":
+        from .sprecher import Sprecher                # lädt die Dateien, die Chatterbox selbst auswählt — einmal starten, dann aus
+        s = Sprecher()
+        try:
+            s.starten(lambda t: fortschritt(t, None))
+        finally:
+            s.stoppen()
+    else:
+        raise ValueError(f"Unbekanntes Modell: {mid}")
+    geladen_merken(mid)
+
+
+def entfernen(mid: str) -> int:
+    """Modell vom Mac löschen → freigegebene Bytes. Ob es gerade benutzt wird, prüft der Aufrufer."""
+    if mid.startswith("llm:"):
+        return engine.entfernen(mid[4:])
+    geladen_merken(mid, False)
+
+    def weg(d: Path) -> int:
+        n = engine.ordner_bytes(d) if d.exists() else 0
+        shutil.rmtree(d, ignore_errors=True)
+        return n
+    if mid in ("qwen-klon", "qwen-entwurf"):
+        from . import sprecher_qwen as q
+        repo = q.MODELL_KLON if mid == "qwen-klon" else q.MODELL_ENTWURF
+        return weg(q.QWEN / "hf" / "hub" / ("models--" + repo.replace("/", "--")))
+    if mid == "chatterbox":
+        from . import sprecher as c
+        return weg(c.SPRECHER / "hf")
+    if mid == "whisper":
+        from . import hoerer as h
+        return weg(h.HOERER / "hf" / "hub" / ("models--" + h.MODELL.replace("/", "--")))
+    return 0
+
+
+def belegt_bytes(mid: str) -> int:
+    """Platz, den ein geladenes Modell auf dem Mac belegt (für die Anzeige)."""
+    if mid.startswith("llm:"):
+        n = 0
+        for f in engine.gguf_dateien(mid[4:]):
+            try:
+                n += f.stat().st_size
+            except OSError:
+                pass
+        return n
+    return 0

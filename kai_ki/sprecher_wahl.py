@@ -41,35 +41,41 @@ def chat_stimme_vorgabe(cfg: dict) -> str:
     return "chatterbox" if m == "chatterbox" else f"qwen3:{stimme_waehlen(None, cfg.get('sprecher_stimme'))}"
 
 
-def _hf_da(ordner: Path, repo: str) -> bool:
-    """Liegt das Modell schon im Hugging-Face-Zwischenspeicher des Sprechers?"""
-    d = ordner / "hub" / ("models--" + repo.replace("/", "--"))
-    return d.exists() and any(d.rglob("*.safetensors"))
+def braucht(e: dict) -> list[str]:
+    """Welche Modelle (modelle.py) diese Stimme auf dem Mac braucht."""
+    if e["sprecher"] == "chatterbox":
+        return ["chatterbox"]
+    return ["qwen-klon"] if e.get("probe") else ["qwen-klon", "qwen-entwurf"]
 
 
-def ladehinweis(e: dict) -> str:
-    """Was das erste Vorlesen mit dieser Stimme noch tun muss — leer, wenn alles auf diesem Mac liegt.
-    Qwen3-TTS: Grundmodell 4,5 GB (Hugging Face), für eine eingebaute Stimme einmal das Entwurfsmodell (weitere 4,5 GB)."""
-    if e["sprecher"] == "qwen3":
-        from .sprecher_qwen import EINGEBAUT, MARKE, MODELL_ENTWURF, MODELL_KLON, QWEN, STAND, STIMMEN
-        gb = 0.0 if MARKE.exists() and _hf_da(QWEN / "hf", MODELL_KLON) else 4.5
-        if not e.get("probe") and e.get("eingebaut") in EINGEBAUT and not (STIMMEN / f"eingebaut-{e['eingebaut']}-{STAND}.wav").exists():
-            if not _hf_da(QWEN / "hf", MODELL_ENTWURF):
-                gb += 4.5
-            elif not gb:
-                return "wird beim ersten Vorlesen einmal erzeugt"
-        return f"lädt beim ersten Vorlesen gut {gb:g} GB".replace(".", ",") if gb else ""
-    from .sprecher import MARKE, SPRECHER
-    hf = SPRECHER / "hf"
-    return "" if MARKE.exists() and hf.exists() and any(hf.iterdir()) else "lädt beim ersten Vorlesen das Sprechmodell"
+def stimme_da(e: dict) -> bool:
+    """Liegt alles für diese Stimme auf dem Mac? (Peter 2026-12-02: die Auswahl zeigt nur Geladenes.) Eine eingebaute Stimme, die
+    schon einmal erzeugt wurde, braucht das Entwurfsmodell nicht mehr."""
+    from . import modelle
+    ids = braucht(e)
+    if "qwen-entwurf" in ids:
+        from .sprecher_qwen import STAND, STIMMEN
+        if (STIMMEN / f"eingebaut-{e['eingebaut']}-{STAND}.wav").exists():
+            ids = [i for i in ids if i != "qwen-entwurf"]
+    return all(modelle.auf_dem_mac(i) for i in ids)
 
 
-def chat_stimme_name(e: dict, hinweis: str | None = None) -> str:
-    """Anzeige in der Auswahl: „Frauenstimme · Qwen3-TTS“, mit Hinweis, solange etwas zu laden ist."""
-    name = f"{e['name']} · {SPRECHER_MODELLE[e['sprecher']][0]}"
-    if hinweis is None:
-        hinweis = ladehinweis(e)
-    return f"{name} — {hinweis}" if hinweis else name
+def chat_stimme_name(e: dict) -> str:
+    """Anzeige in der Auswahl: „Frauenstimme · Qwen3-TTS“."""
+    modell = SPRECHER_MODELLE[e["sprecher"]][0]
+    return e["name"] if modell in e["name"] else f"{e['name']} · {modell}"
+
+
+def fehlt(modell: str, mit_probe: bool, eingebaut: str | None) -> list[str]:
+    """Was für diesen Sprechauftrag noch NICHT auf dem Mac liegt (0.1.27: geladen wird nur unter Einstellungen → Modelle — ein
+    Auftrag, z. B. zum Vertonen der Erklärvideos, löst keinen stillen Download von mehreren GB mehr aus)."""
+    e = {"sprecher": modell, "probe": mit_probe, "eingebaut": eingebaut or VORGABE_STIMME}
+    if modell == "qwen3" and not mit_probe:
+        from .sprecher_qwen import STAND, STIMMEN
+        if (STIMMEN / f"eingebaut-{e['eingebaut']}-{STAND}.wav").exists():
+            e["probe"] = True                 # schon erzeugte eingebaute Stimme braucht das Entwurfsmodell nicht mehr
+    from . import modelle
+    return [i for i in braucht(e) if not modelle.auf_dem_mac(i)]
 
 
 def modell_waehlen(gewuenscht, einstellung) -> str:
@@ -110,6 +116,12 @@ class SprecherWahl:
     def sprechen(self, text: str, sprache: str = "de", lebhaft=None, tempo=None, stimme: dict | None = None,
                  fortschritt=lambda t: None, modell=None, eingebaut=None) -> tuple[bytes, float]:
         m = self.modell(modell)
+        mit_probe = bool(stimme and stimme.get("data"))
+        weg = fehlt(m, mit_probe, stimme_waehlen(eingebaut, self.cfg.get("sprecher_stimme")))
+        if weg:
+            from . import modelle
+            namen = " und ".join((modelle.eintrag(i) or {}).get("name", i) for i in weg)
+            raise SprecherFehler(f"{namen} liegt nicht auf diesem Mac — in KAI KI unter Einstellungen → „Modelle auf diesem Mac“ laden.")
         if m == "chatterbox":
             if self._qwen is not None and self._qwen.bereit():
                 self._qwen.stoppen()                    # Arbeitsspeicher frei für den anderen Sprecher

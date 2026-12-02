@@ -30,6 +30,36 @@ ab 0.1.22 auch von **E-Mail-Postfächern** (iCloud, web.de, Outlook.com/Live, an
 Quelle liegt im KAI-Repo unter `edge/kai-ki/` und wird hierher gespiegelt. Release: Version in `kai_ki/__init__.py`
 anheben, Tag `vX.Y.Z` pushen → GitHub baut die App (macOS arm64) und legt das Release an.
 
+## Neue Ordnung: Chat · Aktivität · Einstellungen (ab 0.1.27)
+
+Peter 2026-12-02 („die App wirkt langsam durcheinander“), gebaut nach dem Klick-Dummy https://claude.ai/artifact/7TKBuHUbg7i4PK97y6vAEA.
+
+- **Seitenleiste:** Chat · Aktivität · Training · Aufräumen, darunter die Gespräche; ganz unten Stand, Hell/Wie macOS/Dunkel und
+  **Einstellungen** (`Hauptbereich.addTab(…, unten=True)`).
+- **Einstellungen:** Geräte (Verbindungen zu KAI, koppeln), **KAI-Dienst** (Modell für KAI-Aufträge, Sprecher, eingebaute Stimme — wirkt
+  erst mit **„Speichern“**, danach „✓ Gespeichert“), Dienst starten/anhalten und **„Modelle auf diesem Mac“** (`modellliste.py`):
+  Antworten, Sprechen, Hören mit Größe, Stand, „Benutzt von“, **Laden** (im Hintergrund, `lader.py`) und **Entfernen …** (Rückfrage, nur
+  wenn es niemand benutzt).
+- **Regel (Peter):** Auswahlfelder zeigen NUR, was auf dem Mac liegt — letzter Eintrag „Weitere … laden“ führt zu den Modellen. Geladen
+  wird nur dort. Ist das Modell des KAI-Dienstes beim Start nicht da, lädt es im Hintergrund und der Dienst startet danach von selbst.
+  Ein Sprechauftrag aus KAI, dessen Sprecher nicht auf dem Mac liegt, bekommt eine klare Meldung statt eines stillen Downloads.
+  Erkannt wird „auf dem Mac“ über die Dateien (`engine.gguf_dateien`, Hugging-Face-Ablagen der Sprecher) und zusätzlich über die
+  Merkliste `modelle-geladen.json` (einmal fertig geladen oder gestartet).
+- **Laden im Hintergrund:** Antwort-Modelle über ein eigenes llama-server auf Anschluss 18739, das nur herunterlädt und sich beendet,
+  sobald es seinen Anschluss öffnet (dann liegt alles da) — gleiche Ablage wie beim Start. Sprecher/Hören über `snapshot_download` mit
+  der eigenen Python-Umgebung (gleicher Zwischenspeicher wie mlx-audio/mlx-whisper), Chatterbox einmal starten und beenden.
+- **Chat:** oben „Allgemeiner Chat · nur auf diesem Mac · ohne KAI-Daten“ und **Antwort-Modell** („Wie KAI-Dienst“ oder ein eigenes
+  geladenes Modell — nur, wenn es neben dem KAI-Modell Platz hat: beide Modelle + 14 GB; MacBook Air 16 GB: nie, Mac mini 64 GB: meist;
+  eigenes Rechenprogramm auf Anschluss 18738). Das Modell startet beim ersten Senden selbst (kein „Starten“ unter Gerät mehr nötig).
+- **Aktivität** (`aktivitaet.py`, `aktivitaetfenster.py`): läuft gerade (Aufträge aus KAI, Chat auf diesem Mac, Downloads), Zahlen von
+  heute (Aufträge, Tokens hinein/heraus, Rechenzeit), Erledigt mit Dauer und Tokens — bleibt nach einem Neustart (`aktivitaet.jsonl`,
+  die letzten 500), Meldungen.
+- **Wischen über ein Auswahlfeld ändert nichts mehr** (`KeinWischen`) — am 02.12. hatte ein Wischen über „Modell“ das KAI-Modell auf
+  Qwen3-VL 8B Q8 umgestellt (9,5 GB Download). Auswahlfelder haben einen sichtbaren Pfeil.
+- **Modelle für den Mac mini** (Hugging Face unsloth, inkl. Bildteil): Qwen3.5 27B (17,6 GB, ab 32 GB), 27B Q8 (29,5 GB, ab 48 GB),
+  35B-A3B (22,9 GB, ab 48 GB; rechnet je Wort nur mit 3 Mrd.). Qwen3.5 122B-A10B (gut 76 GB) passt auch auf 64 GB nicht.
+- Prüfungen: `tests/test_modelle_aktivitaet.py` (+ angepasst `test_aussehen.py`, `test_fenster.py`, `test_verlauf.py`, `test_sprecher_wahl.py`).
+
 ## Chatverlauf und Stimme im Chat (ab 0.1.26)
 
 Peter 2026-12-02: „gibt es auch den Chatverlauf … ja bitte bauen“, „ist immer noch unklar, ob die Frage normaler Chat ist oder an
@@ -45,8 +75,7 @@ Grundeinstellungen, wo unser Service drüber läuft“.
   kennt keine KAI-Daten (seit 0.1.24 ein allgemeiner Assistent). Fragen zu Meldungen, Bordbüchern, Rechnungen … gehören in den
   KI-Chat in KAI: Knopf **„KI-Chat in KAI öffnen“** (öffnet `<KAI-Adresse>/#ki_chat`, bei mehreren gekoppelten KAI zur Auswahl).
 - **Stimme unten im Chat** (eigene Wahl des Chats, `chat_stimme_wahl`): Frauenstimme · Männerstimme (Qwen3-TTS), Chatterbox-Stimme,
-  eigene Stimmprobe mit Qwen3-TTS oder Chatterbox (Datei über den Knopf daneben). Aufgeklappt steht bei jeder Stimme, was das erste
-  Vorlesen noch lädt (`ladehinweis()`), zugeklappt nur der Name. Die Karte „Gerät → Sprechen für KAI“ bleibt die Grundeinstellung
+  eigene Stimmprobe mit Qwen3-TTS oder Chatterbox (Datei über den Knopf daneben). Ab 0.1.27 nur, was auf dem Mac liegt. Die Karte „Gerät → Sprechen für KAI“ bleibt die Grundeinstellung
   für Sprechaufträge aus KAI und wird vom Chat nicht verändert.
 - Symbole statt Emoji (Mikrofon, Lautsprecher) — gleiches Aussehen in hell und dunkel.
 - Prüfung: `tests/test_verlauf.py`.
