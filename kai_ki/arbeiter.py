@@ -23,7 +23,7 @@ class Arbeiter(threading.Thread):
     """Läuft im Hintergrund, solange die App offen ist. `melden(text)` und `erledigt(eintrag)` gehen an die Oberfläche."""
 
     def __init__(self, kai: Kai, engine: Engine, melden=print, erledigt=lambda e: None, status=lambda s: None, sprecher=None, hoerer=None,
-                 quelle: str = "", begonnen=lambda e: None):
+                 quelle: str = "", begonnen=lambda e: None, zaehlen=lambda schluessel, live: None):
         super().__init__(daemon=True)
         self.kai, self.engine = kai, engine
         self.halt = threading.Event()
@@ -35,6 +35,8 @@ class Arbeiter(threading.Thread):
         self.erledigt = lebt(lambda e: erledigt({**e, "quelle": quelle}))
         # Aktivität (0.1.27): was gerade läuft — {id, art, text, quelle}; beendet wird über erledigt
         self.begonnen = lebt(lambda e: begonnen({**e, "quelle": quelle}))
+        # Tokens live (0.1.30): Schlüssel wie in der Aktivität „<quelle>:<id>“, live = {ein, gelesen, aus, je_s}
+        self.zaehlen = lebt(lambda i, live: zaehlen(f"{quelle}:{i}", live))
         self.sprecher = sprecher or Sprecher()
         self.hoerer = hoerer or Hoerer()
 
@@ -147,7 +149,10 @@ class Arbeiter(threading.Thread):
         self.status("chattet")
         frage = next((str(m.get("content") or "") for m in reversed(a.get("nachrichten") or []) if m.get("role") == "user"), "")
         self.begonnen({"id": a["id"], "art": "chat", "text": frage[:80]})
-        beginn, letzt, weiter = time.time(), [0.0], [True]
+        beginn, letzt, weiter, stand = time.time(), [0.0], [True], {}
+
+        def zaehler(live: dict) -> None:
+            stand.update(live); self.zaehlen(a["id"], live)
 
         def beim_schreiben(text: str) -> bool:
             if time.time() - letzt[0] > 0.7:
@@ -156,12 +161,13 @@ class Arbeiter(threading.Thread):
         try:
             ocr = texterkennung if a.get("ocr") else (lambda png: "")
             nachrichten = chat_nachrichten(a.get("nachrichten") or [], bild=lambda s: zu_png(s["data"], s.get("mime", "image/jpeg")), ocr=ocr)
-            text, ein, aus = self.engine.chat(nachrichten, int(a.get("max_tokens") or 1500), float(a.get("temperatur") or 0.3), beim_schreiben)
+            text, ein, aus = self.engine.chat(nachrichten, int(a.get("max_tokens") or 1500), float(a.get("temperatur") or 0.3), beim_schreiben,
+                                              zaehler=zaehler)
             dauer = int((time.time() - beginn) * 1000)
             if weiter[0]:
                 kai.ergebnis(a["id"], text=text, dauer_ms=dauer, tokens_ein=ein, tokens_aus=aus)
             self.erledigt({"id": a["id"], "dauer_s": dauer / 1000, "ok": True, "tokens": ein + aus, "tokens_ein": ein, "tokens_aus": aus,
-                           "art": "chat", "gestoppt": not weiter[0]})
+                           "art": "chat", "gestoppt": not weiter[0], "je_s": stand.get("je_s")})
         except KaiFehler:
             raise
         except Exception as e:  # noqa: BLE001 — Fehler an KAI melden, dort steht er im Chat
@@ -171,18 +177,22 @@ class Arbeiter(threading.Thread):
     def bearbeiten(self, a: dict) -> None:
         self.status("arbeitet")
         self.begonnen({"id": a["id"], "art": "lesen", "text": "Seite lesen"})
-        beginn = time.time()
+        beginn, stand = time.time(), {}
+
+        def zaehler(live: dict) -> None:
+            stand.update(live); self.zaehlen(a["id"], live)
         try:
             seiten = a.get("seiten") or []
             if not seiten:
                 raise ValueError("Auftrag ohne Seite")
             png = zu_png(seiten[0]["data"], seiten[0].get("mime", "image/jpeg"))
             ocr = texterkennung(png) if a.get("ocr") else ""
-            text, ein, aus = self.engine.fragen(png, aufgabe_mit_texterkennung(a["aufgabe"], ocr), int(a.get("max_tokens") or 3000))
+            text, ein, aus = self.engine.fragen(png, aufgabe_mit_texterkennung(a["aufgabe"], ocr), int(a.get("max_tokens") or 3000), zaehler=zaehler)
             text = antwort_ergaenzen(text, ocr)
             dauer = int((time.time() - beginn) * 1000)
             self.kai.ergebnis(a["id"], text=text, dauer_ms=dauer, tokens_ein=ein, tokens_aus=aus)
-            self.erledigt({"id": a["id"], "dauer_s": dauer / 1000, "ok": True, "tokens": ein + aus, "tokens_ein": ein, "tokens_aus": aus, "art": "lesen"})
+            self.erledigt({"id": a["id"], "dauer_s": dauer / 1000, "ok": True, "tokens": ein + aus, "tokens_ein": ein, "tokens_aus": aus, "art": "lesen",
+                           "je_s": stand.get("je_s")})
         except KaiFehler:
             raise
         except Exception as e:  # noqa: BLE001 — Fehler an KAI melden, dort steht er beim Lieferschein

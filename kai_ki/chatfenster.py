@@ -330,7 +330,13 @@ class ChatFenster(QWidget):
                     e["seiten"] = m["seiten"]
                 verlauf.append(e)
             n = chat_nachrichten(verlauf, bild=lambda s: zu_png(s["data"], s.get("mime", "image/jpeg")), ocr=texterkennung)
-            text, ein, aus = engine.chat(n, 1500, 0.4, beim_schreiben)
+            schluessel = self._schluessel
+
+            def zaehler(live: dict) -> None:            # Tokens live in der Aktivität (0.1.30)
+                self._live = live
+                if self.protokoll and schluessel:
+                    self.protokoll.zaehlen(schluessel, live)
+            text, ein, aus = engine.chat(n, 1500, 0.4, beim_schreiben, zaehler=zaehler)
             self.bote.tokens.emit(int(ein or 0), int(aus or 0), time.time() - self._beginn)
             self.bote.fertig.emit(text, "")
         except Exception as e:  # noqa: BLE001
@@ -347,8 +353,9 @@ class ChatFenster(QWidget):
         if self.protokoll and getattr(self, "_schluessel", None):
             ein, aus, sek = getattr(self, "_tokens", None) or (0, 0, time.time() - self._beginn)
             self.protokoll.beendet(self._schluessel, {"von": "Chat (Mac)", "art": "chat_mac", "ok": not fehler, "dauer_s": sek,
-                                                      "tokens_ein": ein, "tokens_aus": aus, "fehler": fehler, "gestoppt": not self.weiter})
-            self._schluessel = None; self._tokens = None
+                                                      "tokens_ein": ein, "tokens_aus": aus, "fehler": fehler, "gestoppt": not self.weiter,
+                                                      "je_s": (getattr(self, "_live", None) or {}).get("je_s")})
+            self._schluessel = None; self._tokens = None; self._live = None
         if fehler:
             self.hinweis.setText(f"Fehler: {fehler}")
         if text.strip():

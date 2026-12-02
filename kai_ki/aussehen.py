@@ -181,6 +181,7 @@ def stylesheet(n: str) -> str:
     QHeaderView::section {{ background: {c['flaeche2']}; color: {c['leise']}; border: none; border-bottom: 1px solid {c['linie']};
                    padding: 5px 8px; font-weight: 600; }}
     QTableCornerButton::section {{ background: {c['flaeche2']}; border: none; }}
+    QTableWidget#aktivitaet::item {{ padding: 0 8px; }}
     QProgressBar {{ background: {c['flaeche2']}; border: none; border-radius: 5px; height: 10px; text-align: center; color: {c['leise']}; }}
     QProgressBar::chunk {{ background: {c['primaer']}; border-radius: 5px; }}
     QTabWidget::pane {{ border: 1px solid {c['linie']}; border-radius: 10px; background: {c['flaeche']}; top: -1px; }}

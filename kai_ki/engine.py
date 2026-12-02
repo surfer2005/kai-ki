@@ -432,8 +432,8 @@ class Engine:
             self.pid_datei.unlink(missing_ok=True)
         self.proc = None
 
-    def fragen(self, png: bytes, aufgabe: str, max_tokens: int) -> tuple[str, int, int]:
-        """Bild + Aufgabe → Antworttext (JSON erzwungen), Tokens ein/aus."""
+    def fragen(self, png: bytes, aufgabe: str, max_tokens: int, zaehler=None) -> tuple[str, int, int]:
+        """Bild + Aufgabe → Antworttext (JSON erzwungen), Tokens ein/aus. Gestreamt (0.1.30), damit die Aktivität live mitzählt."""
         import base64
         nachricht = [{"role": "user", "content": [
             {"type": "image_url", "image_url": {"url": "data:image/png;base64," + base64.b64encode(png).decode()}},
@@ -441,13 +441,7 @@ class Engine:
         anfrage = {"messages": nachricht, "max_tokens": max_tokens, "temperature": 0.1, "response_format": {"type": "json_object"}}
         if MODELLE[self.modell_key].get("denken_aus"):      # Qwen3.5: kein „Nachdenken“ vor der Antwort (sonst minutenlang)
             anfrage["chat_template_kwargs"] = {"enable_thinking": False}
-        r = requests.post(f"http://127.0.0.1:{self.port}/v1/chat/completions", timeout=1800, json=anfrage)
-        if r.status_code >= 400:
-            raise EngineFehler(f"Modell: {r.text[:300]}")
-        j = r.json()
-        text = j["choices"][0]["message"]["content"]
-        u = j.get("usage") or {}
-        return text, int(u.get("prompt_tokens") or 0), int(u.get("completion_tokens") or 0)
+        return self._strom(anfrage, zaehler=zaehler, timeout=(10, 1800))
 
 
     def json_fragen(self, system: str, text: str, max_tokens: int = 300) -> str:
@@ -461,15 +455,24 @@ class Engine:
             raise EngineFehler(f"Modell: {r.text[:300]}")
         return r.json()["choices"][0]["message"]["content"]
 
-    def chat(self, nachrichten: list, max_tokens: int = 1500, temperatur: float = 0.3, beim_schreiben=lambda text: True) -> tuple[str, int, int]:
+    def chat(self, nachrichten: list, max_tokens: int = 1500, temperatur: float = 0.3, beim_schreiben=lambda text: True,
+             zaehler=None) -> tuple[str, int, int]:
         """Gespräch (Text, Bilder als image_url) mit gestreamter Antwort. `beim_schreiben(text)` bekommt den bisher
         geschriebenen Text; gibt es False zurück (in KAI gestoppt), hört das Modell auf. → Text, Tokens ein/aus."""
-        anfrage = {"messages": nachrichten, "max_tokens": max_tokens, "temperature": temperatur, "stream": True,
-                   "stream_options": {"include_usage": True}}
+        anfrage = {"messages": nachrichten, "max_tokens": max_tokens, "temperature": temperatur}
         if MODELLE[self.modell_key].get("denken_aus"):      # Qwen3.5: ohne „Nachdenken“ antworten
             anfrage["chat_template_kwargs"] = {"enable_thinking": False}
-        text, ein, aus = "", 0, 0
-        with requests.post(f"http://127.0.0.1:{self.port}/v1/chat/completions", json=anfrage, stream=True, timeout=(10, 900)) as r:
+        return self._strom(anfrage, beim_schreiben, zaehler)
+
+    def _strom(self, anfrage: dict, beim_schreiben=lambda text: True, zaehler=None, timeout=(10, 900)) -> tuple[str, int, int]:
+        """Anfrage gestreamt an llama-server. `zaehler(live)` bekommt laufend die Tokens (0.1.30, Peter 02.12.: „wie viel Tokens
+        benötigt werden, live sieht man nicht mehr — das war gut, um etwas zu lernen“): {ein, gelesen, aus, je_s} — erst liest das
+        Modell die Frage (prompt_progress), dann schreibt es (timings je Token). Ältere llama.cpp ohne diese Felder: gezählt wird
+        je Textstück."""
+        anfrage = {**anfrage, "stream": True, "stream_options": {"include_usage": True}, "timings_per_token": True, "return_progress": True}
+        text, ein, aus, stuecke = "", 0, 0, 0
+        live = {"ein": 0, "gelesen": 0, "aus": 0, "je_s": 0.0}
+        with requests.post(f"http://127.0.0.1:{self.port}/v1/chat/completions", json=anfrage, stream=True, timeout=timeout) as r:
             if r.status_code >= 400:
                 raise EngineFehler(f"Modell: {r.text[:300]}")
             r.encoding = "utf-8"
@@ -483,16 +486,45 @@ class Engine:
                     j = json.loads(daten)
                 except ValueError:
                     continue
+                if "error" in j and not j.get("choices"):
+                    raise EngineFehler(f"Modell: {str(j['error'])[:300]}")
+                live_neu = zaehlen(j, live)
                 for c in j.get("choices") or []:
                     stueck = (c.get("delta") or {}).get("content")
                     if stueck:
-                        text += stueck
+                        text += stueck; stuecke += 1
+                        if not (j.get("timings") or {}).get("predicted_n"):
+                            live["aus"] = max(live["aus"], stuecke)
+                        live["gelesen"] = live["ein"] = max(live["ein"], live["gelesen"])
+                        live_neu = True
                 u = j.get("usage") or {}
                 if u:
                     ein, aus = int(u.get("prompt_tokens") or ein), int(u.get("completion_tokens") or aus)
+                    live.update(ein=ein or live["ein"], gelesen=ein or live["gelesen"], aus=aus or live["aus"]); live_neu = True
+                if zaehler and live_neu:
+                    zaehler(dict(live))
                 if not beim_schreiben(text):
                     break
-        return text, ein, aus
+        return text, ein or live["ein"], aus or live["aus"]
+
+
+def zaehlen(j: dict, live: dict) -> bool:
+    """Zählerstände eines Stream-Stücks von llama-server übernehmen → True, wenn sich etwas geändert hat."""
+    vorher = dict(live)
+    p = j.get("prompt_progress") or {}
+    if p:
+        live["ein"] = max(live["ein"], int(p.get("total") or 0))
+        live["gelesen"] = max(live["gelesen"], int(p.get("processed") or 0))
+    t = j.get("timings") or {}
+    if t:
+        if t.get("predicted_n"):
+            live["aus"] = int(t["predicted_n"])
+        if t.get("predicted_per_second"):
+            live["je_s"] = round(float(t["predicted_per_second"]), 1)
+        n = int(t.get("prompt_n") or 0) + int(t.get("cache_n") or 0)
+        if n > live["ein"]:
+            live["ein"] = n
+    return live != vorher
 
 
 def chat_nachrichten(nachrichten: list, bild=lambda seite: b"", ocr=lambda png: "") -> list:

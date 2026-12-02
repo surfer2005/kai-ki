@@ -589,7 +589,8 @@ class Fenster(QMainWindow):
             q = bezeichnung(v["kai_url"])
             a = Arbeiter(Kai(v["kai_url"], v["token"]), self.engine, melden=lambda t, q=q: self.bote.meldung.emit(f"{q}: {t}"),
                          erledigt=self.bote.erledigt.emit, status=lambda st, q=q: self.bote.status.emit(q, st),
-                         sprecher=self.sprecher_holen(), hoerer=self.hoerer_holen(), quelle=q, begonnen=self.bote.begonnen.emit)
+                         sprecher=self.sprecher_holen(), hoerer=self.hoerer_holen(), quelle=q, begonnen=self.bote.begonnen.emit,
+                         zaehlen=self.protokoll.zaehlen)
             self.ablaeufe.append(a); a.start()
         self.start_knopf.setEnabled(False); self.stopp_knopf.setEnabled(True)
 

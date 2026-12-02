@@ -30,6 +30,16 @@ ab 0.1.22 auch von **E-Mail-Postfächern** (iCloud, web.de, Outlook.com/Live, an
 Quelle liegt im KAI-Repo unter `edge/kai-ki/` und wird hierher gespiegelt. Release: Version in `kai_ki/__init__.py`
 anheben, Tag `vX.Y.Z` pushen → GitHub baut die App (macOS arm64) und legt das Release an.
 
+## Tokens live und Reiter in der Aktivität (0.1.30)
+
+Peter 2026-12-02: „wie viel Tokens benötigt werden, live sieht man nicht mehr — das war gut, um etwas zu lernen … vielleicht oben
+Reiter Erledigt, Token, und oben die Summe ist auch nicht da“. Die Engine streamt jetzt auch „Seite lesen“ und fragt llama-server
+mit `timings_per_token` und `return_progress` (`Engine._strom`, `engine.zaehlen`): erst „liest 1.024 von 3.412 Tokens“, dann
+„3.412 Tokens hinein · 87 heraus · 14,2 Tokens/s“ in „Läuft gerade“ (`Protokoll.zaehlen`, Schlüssel „<quelle>:<id>“, auch vor
+„begonnen“). Ältere llama.cpp ohne diese Felder: gezählt wird je Textstück. Darunter Kacheln heute (dazu „Ton gesprochen“, Sprechen
+rechnet ohne Tokens) und Reiter Erledigt (mit Tokens/s, beim Sprechen die Tonlänge) · Tokens (`token_uebersicht`: je Tag, je Art
+und Herkunft) · Meldungen.
+
 ## Laden anhalten (0.1.29)
 
 Peter 2026-12-02: „wir sollten zusätzlich noch ein Anhalten machen, weil dann ist ja der ganze Rechner blockiert und wir kommen da

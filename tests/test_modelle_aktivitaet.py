@@ -82,7 +82,7 @@ def test_protokoll_bleibt_nach_neustart(ordner):
     neu = aktivitaet.Protokoll()                     # „Neustart“
     assert [e["von"] for e in neu.erledigt] == ["Chat (Mac)", "Test"] and len(neu.erledigt[0]["fehler"]) == 300
     h = neu.heute()
-    assert h == {"anzahl": 2, "tokens_ein": 5039, "tokens_aus": 238, "sekunden": 51.6}
+    assert h == {"anzahl": 2, "tokens_ein": 5039, "tokens_aus": 238, "sekunden": 51.6, "ton_s": 0}
     assert neu.heute(datetime(2020, 1, 1))["anzahl"] == 0
 
 
@@ -115,7 +115,8 @@ def test_arbeiter_meldet_beginn_und_tokens():
     class Eng:
         modell_key = "qwen35-9b"
 
-        def chat(self, n, m, t, beim_schreiben):
+        def chat(self, n, m, t, beim_schreiben, zaehler=None):
+            zaehler and zaehler({"ein": 5039, "gelesen": 5039, "aus": 12, "je_s": 14.2})
             beim_schreiben("…")
             return "Antwort", 5039, 238
     begonnen, erledigt = [], []
@@ -123,6 +124,103 @@ def test_arbeiter_meldet_beginn_und_tokens():
     a.chatten({"id": 213, "nachrichten": [{"role": "user", "content": "Wie viele Meldungen sind offen?"}]})
     assert begonnen == [{"id": 213, "art": "chat", "text": "Wie viele Meldungen sind offen?", "quelle": "Test"}]
     assert erledigt[0]["tokens_ein"] == 5039 and erledigt[0]["tokens_aus"] == 238 and erledigt[0]["quelle"] == "Test"
+    assert erledigt[0]["je_s"] == 14.2
+
+
+def test_arbeiter_zaehlt_live():
+    """0.1.30: der Zählerstand geht während des Rechnens unter dem Schlüssel der Aktivität („<quelle>:<id>“) hinaus."""
+    from kai_ki.arbeiter import Arbeiter
+
+    class Kai:
+        def zwischenstand(self, *a):
+            return True
+
+        def ergebnis(self, *a, **k):
+            pass
+
+    class Eng:
+        modell_key = "qwen35-9b"
+
+        def chat(self, n, m, t, beim_schreiben, zaehler=None):
+            zaehler({"ein": 3412, "gelesen": 1024, "aus": 0, "je_s": 0.0})
+            zaehler({"ein": 3412, "gelesen": 3412, "aus": 87, "je_s": 14.2})
+            return "Antwort", 3412, 87
+    stand = []
+    a = Arbeiter(Kai(), Eng(), sprecher=object(), hoerer=object(), quelle="Test", zaehlen=lambda k, live: stand.append((k, live["aus"])))
+    a.chatten({"id": 9, "nachrichten": [{"role": "user", "content": "Hallo"}]})
+    assert stand == [("Test:9", 0), ("Test:9", 87)]
+
+
+def test_engine_zaehlt_aus_dem_strom(monkeypatch):
+    """Stream von llama-server: erst prompt_progress (liest), dann timings je Token, am Ende usage — und ohne diese Felder
+    (ältere llama.cpp) wird je Textstück gezählt."""
+    import json as js
+    from kai_ki import engine
+
+    class Antwort:
+        status_code, encoding = 200, None
+
+        def __init__(self, stuecke):
+            self.zeilen = ["data: " + js.dumps(x) for x in stuecke] + ["data: [DONE]"]
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def iter_lines(self, decode_unicode=True):
+            return iter(self.zeilen)
+    neu = [{"choices": [], "prompt_progress": {"total": 3412, "cache": 0, "processed": 1024, "time_ms": 900}},
+           {"choices": [], "prompt_progress": {"total": 3412, "cache": 0, "processed": 3412, "time_ms": 2800}},
+           {"choices": [{"delta": {"content": "Es "}}], "timings": {"prompt_n": 3412, "predicted_n": 1, "predicted_per_second": 11.0}},
+           {"choices": [{"delta": {"content": "sind 12."}}], "timings": {"prompt_n": 3412, "predicted_n": 2, "predicted_per_second": 14.24}},
+           {"choices": [], "usage": {"prompt_tokens": 3412, "completion_tokens": 2}}]
+    alt = [{"choices": [{"delta": {"content": "Es "}}]}, {"choices": [{"delta": {"content": "sind 12."}}]}]
+    gesendet = []
+    for stuecke, erwartet in ((neu, (3412, 2)), (alt, (0, 2))):
+        monkeypatch.setattr(engine.requests, "post", lambda url, json=None, stream=False, timeout=None, s=stuecke: (gesendet.append(json), Antwort(s))[1])
+        e = engine.Engine("qwen35-9b"); live = []
+        text, ein, aus = e.chat([{"role": "user", "content": "?"}], zaehler=live.append)
+        assert text == "Es sind 12." and (ein, aus) == erwartet
+        if stuecke is neu:
+            assert [(x["gelesen"], x["aus"]) for x in live][:3] == [(1024, 0), (3412, 0), (3412, 1)]
+            assert live[-1] == {"ein": 3412, "gelesen": 3412, "aus": 2, "je_s": 14.2}
+        else:
+            assert live[-1]["aus"] == 2
+    assert gesendet[0]["timings_per_token"] and gesendet[0]["return_progress"] and gesendet[0]["stream"]
+
+
+def test_live_text_und_token_uebersicht():
+    from datetime import datetime
+    h = datetime(2026, 12, 2, 12, 0)
+    assert aktivitaet.live_text(None) == ""
+    assert aktivitaet.live_text({"ein": 3412, "gelesen": 1024, "aus": 0}) == "liest 1.024 von 3.412 Tokens"
+    assert aktivitaet.live_text({"ein": 3412, "gelesen": 3412, "aus": 87, "je_s": 14.2}) == "3.412 Tokens hinein · 87 heraus · 14,2 Tokens/s"
+    erledigt = [
+        {"zeit": "2026-12-02T10:00:00", "von": "Test", "art": "chat", "ok": True, "dauer_s": 20, "tokens_ein": 3000, "tokens_aus": 200, "je_s": 14.0},
+        {"zeit": "2026-12-02T09:00:00", "von": "Test", "art": "chat", "ok": True, "dauer_s": 40, "tokens_ein": 5000, "tokens_aus": 400, "je_s": 12.0},
+        {"zeit": "2026-12-02T08:00:00", "von": "Test", "art": "sprechen", "ok": True, "dauer_s": 9, "tokens_ein": 0, "tokens_aus": 0, "ton_s": 6.7},
+        {"zeit": "2026-12-01T17:00:00", "von": "Produktion", "art": "lesen", "ok": True, "dauer_s": 120, "tokens_ein": 2500, "tokens_aus": 600},
+        {"zeit": "2026-12-01T16:00:00", "von": "Produktion", "art": "lesen", "ok": False, "dauer_s": 3, "tokens_ein": 0, "tokens_aus": 0}]
+    u = aktivitaet.token_uebersicht(erledigt)
+    assert [(t["tag"], t["anzahl"], t["ein"], t["aus"]) for t in u["je_tag"]] == [("2026-12-02", 2, 8000, 600), ("2026-12-01", 1, 2500, 600)]
+    assert u["je_tag"][0]["je_s"] == 13.0 and u["je_tag"][1]["je_s"] == 5.0      # ohne Messung: heraus je Sekunde Rechenzeit
+    assert [(a["art"], a["von"], a["anzahl"], a["ein_max"]) for a in u["je_art"]] == [("chat", "Test", 2, 5000), ("lesen", "Produktion", 1, 2500)]
+    assert u["gesamt"]["anzahl"] == 3 and u["gesamt"]["ein"] == 10500
+    assert aktivitaet.tag_text("2026-12-02", h) == "heute" and aktivitaet.tag_text("2026-12-01", h) == "gestern"
+    assert aktivitaet.tag_text("2026-11-30", h) == "Mo 30.11."
+
+
+def test_protokoll_zaehlt_vor_dem_beginn(ordner):
+    """Der Zählerstand kommt aus dem Rechen-Faden, „begonnen“ über die Oberfläche — die Reihenfolge darf nichts verlieren."""
+    p = aktivitaet.Protokoll()
+    p.zaehlen("Test:5", {"ein": 100, "gelesen": 50, "aus": 0, "je_s": 0})
+    p.begonnen("Test:5", "Test", "chat", "Frage")
+    assert p.laufend["Test:5"]["live"]["gelesen"] == 50 and p.laufend["Test:5"]["von"] == "Test"
+    p.zaehlen("Test:5", {"ein": 100, "gelesen": 100, "aus": 3, "je_s": 9.5})
+    p.beendet("Test:5", {"von": "Test", "art": "chat", "ok": True, "dauer_s": 2, "tokens_ein": 100, "tokens_aus": 3, "je_s": 9.5})
+    assert not p.laufend and p.erledigt[0]["je_s"] == 9.5
 
 
 # ---------- mit Qt ----------
@@ -243,7 +341,7 @@ def test_einstellungen_modelle_und_chat_modell(ordner, monkeypatch):
             def bereit(self):
                 return True
 
-            def chat(self, n, m=1500, t=0.3, beim_schreiben=lambda x: True):
+            def chat(self, n, m=1500, t=0.3, beim_schreiben=lambda x: True, zaehler=None):
                 return ("Antwort", 1200, 80) if m != 30 else ("Titel", 1, 1)
         monkeypatch.setattr(f, "chat_engine", lambda: Eng()); c.engine_holen = lambda: Eng()
         c.eingabe.setPlainText("Was ist eine Pivot-Tabelle?"); c.senden()
@@ -255,6 +353,16 @@ def test_einstellungen_modelle_und_chat_modell(ordner, monkeypatch):
         f.aktivitaet.auffrischen()
         assert f.aktivitaet.tabelle.item(0, 1).text() == "Chat (Mac)" and f.aktivitaet.tabelle.item(0, 4).text() == "1.200"
         assert f.aktivitaet.kennzahlen["tokens_ein"].text() == "1.200"
+        # 0.1.30: Reiter Erledigt · Tokens · Meldungen, live mitgezählt, Ton gesprochen in den Kacheln
+        akt = f.aktivitaet
+        assert [akt.reiter.tabText(i) for i in range(akt.reiter.count())] == ["Erledigt", "Tokens", "Meldungen"]
+        assert akt.je_tag.item(0, 0).text() == "heute" and akt.je_tag.item(0, 2).text() == "1.200"
+        f.protokoll.begonnen("Test:77", "Test", "chat", "Wie viele Meldungen?")
+        f.protokoll.zaehlen("Test:77", {"ein": 3412, "gelesen": 1024, "aus": 0, "je_s": 0})
+        akt.auffrischen(); assert "liest 1.024 von 3.412 Tokens" in akt.laeuft.text()
+        f.protokoll.beendet("Test:77", {"von": "Test", "art": "sprechen", "ok": True, "dauer_s": 9, "ton_s": 6.7})
+        akt.auffrischen()
+        assert akt.kennzahlen["ton_s"].text() == "6,7 s" and akt.tabelle.item(0, 7).text().strip() == "✓ fertig · 6,7 s Ton"
     finally:
         f.tray.hide(); f.hide(); f.deleteLater(); app.processEvents()
 

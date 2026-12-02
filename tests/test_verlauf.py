@@ -93,7 +93,7 @@ class EngineAttrappe:
     def bereit(self):
         return True
 
-    def chat(self, n, max_tokens=1500, temperatur=0.3, beim_schreiben=lambda t: True):
+    def chat(self, n, max_tokens=1500, temperatur=0.3, beim_schreiben=lambda t: True, zaehler=None):
         self.anfragen.append(n)
         if max_tokens == 30:                                  # Titel-Anfrage
             return "„Eier richtig kochen“", 1, 1

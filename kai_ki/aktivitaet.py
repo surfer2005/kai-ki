@@ -1,7 +1,9 @@
 """Aktivität (0.1.27, Peter 2026-12-02: „früher hat man gesehen, wie viel Tokens verbraucht wurden … ein Fenster, wo zu sehen ist,
 was läuft — so hat man ja gar keine Kontrolle mehr“): was gerade läuft (Aufträge aus KAI, Chat auf diesem Mac, Downloads) und was
 erledigt ist — mit Dauer und Tokens. Die erledigten Einträge bleiben nach einem Neustart erhalten (`aktivitaet.jsonl`, die letzten
-500). Reine Teile ohne Qt."""
+500). Reine Teile ohne Qt.
+0.1.30 (Peter 02.12.: „wie viel Tokens benötigt werden, live sieht man nicht mehr — das war gut, um etwas zu lernen … oben Reiter
+Erledigt, Token“): laufende Aufträge zählen ihre Tokens live (`zaehlen`), `token_uebersicht` fasst je Tag und je Art zusammen."""
 import json
 import threading
 import time
@@ -11,6 +13,7 @@ from pathlib import Path
 from . import einstellungen
 
 HOECHSTENS = 500
+KONTEXT = 12288                      # Tokens je Frage (hinein + heraus), so startet die App llama-server (-c je Platz)
 ART_NAME = {"chat": "Chat", "lesen": "Seite lesen", "sprechen": "Sprechen", "hoeren": "Mikrofon", "chat_mac": "Chat (Mac)"}
 
 
@@ -39,14 +42,21 @@ class Protokoll:
 
     def begonnen(self, schluessel: str, von: str, art: str, text: str = "") -> None:
         with self._sperre:
-            self.laufend[schluessel] = {"von": von, "art": art, "text": text, "seit": time.time()}
+            alt = self.laufend.get(schluessel) or {}      # Zählerstand kann vor „begonnen“ da sein (anderer Faden)
+            self.laufend[schluessel] = {"von": von, "art": art, "text": text, "seit": alt.get("seit") or time.time(), "live": alt.get("live")}
+
+    def zaehlen(self, schluessel: str, live: dict) -> None:
+        """Tokens eines laufenden Auftrags (aus dem Rechen-Faden): {ein, gelesen, aus, je_s}."""
+        with self._sperre:
+            e = self.laufend.setdefault(schluessel, {"von": "", "art": "", "text": "", "seit": time.time()})
+            e["live"] = dict(live)
 
     def beendet(self, schluessel: str | None, e: dict) -> dict:
         """Erledigten Auftrag festhalten. e = {von, art, ok, dauer_s, tokens_ein, tokens_aus, fehler?, id?}."""
         eintrag = {"zeit": datetime.now().isoformat(timespec="seconds"), "von": e.get("von") or e.get("quelle") or "",
                    "art": e.get("art") or "lesen", "ok": bool(e.get("ok")), "dauer_s": round(float(e.get("dauer_s") or 0), 1),
                    "tokens_ein": int(e.get("tokens_ein") or 0), "tokens_aus": int(e.get("tokens_aus") or 0)}
-        for k in ("id", "fehler", "gestoppt", "ton_s", "zeichen"):
+        for k in ("id", "fehler", "gestoppt", "ton_s", "zeichen", "je_s"):
             if e.get(k) not in (None, "", False):
                 eintrag[k] = e[k] if k != "fehler" else str(e[k])[:300]
         with self._sperre:
@@ -73,7 +83,61 @@ class Protokoll:
         tag = (jetzt or datetime.now()).date().isoformat()
         h = [e for e in self.erledigt if str(e.get("zeit", "")).startswith(tag)]
         return {"anzahl": len(h), "tokens_ein": sum(e.get("tokens_ein", 0) for e in h),
-                "tokens_aus": sum(e.get("tokens_aus", 0) for e in h), "sekunden": sum(e.get("dauer_s", 0) for e in h)}
+                "tokens_aus": sum(e.get("tokens_aus", 0) for e in h), "sekunden": sum(e.get("dauer_s", 0) for e in h),
+                "ton_s": sum(e.get("ton_s", 0) or 0 for e in h)}
+
+
+def live_text(live: dict | None) -> str:
+    """„liest 1.024 von 3.412 Tokens“ bzw. „3.412 Tokens hinein · 87 heraus · 14,2 Tokens/s“ für „Läuft gerade“."""
+    if not live:
+        return ""
+    ein, gelesen, aus = live.get("ein") or 0, live.get("gelesen") or 0, live.get("aus") or 0
+    if not aus:
+        if ein and gelesen < ein:
+            return f"liest {zahl(gelesen)} von {zahl(ein)} Tokens"
+        return f"{zahl(ein)} Tokens hinein" if ein else ""
+    teile = [f"{zahl(ein)} Tokens hinein" if ein else "", f"{zahl(aus)} heraus"]
+    if live.get("je_s"):
+        teile.append(f"{live['je_s']:.1f} Tokens/s".replace(".", ","))
+    return " · ".join(t for t in teile if t)
+
+
+def _gruppe(liste: list[dict]) -> dict:
+    n = len(liste); ein = sum(e.get("tokens_ein", 0) for e in liste); aus = sum(e.get("tokens_aus", 0) for e in liste)
+    sek = sum(e.get("dauer_s", 0) for e in liste)
+    tempi = [e["je_s"] for e in liste if e.get("je_s")]
+    return {"anzahl": n, "ein": ein, "aus": aus, "sekunden": sek, "ein_schnitt": ein / n if n else 0, "aus_schnitt": aus / n if n else 0,
+            "ein_max": max((e.get("tokens_ein", 0) for e in liste), default=0),
+            "je_s": sum(tempi) / len(tempi) if tempi else (aus / sek if sek else 0)}
+
+
+def token_uebersicht(erledigt: list[dict], tage: int = 14) -> dict:
+    """Reiter „Tokens“: nur Aufträge mit Tokens (Sprechen/Hören rechnen ohne). je_tag = die letzten `tage` Tage mit Aufträgen
+    (neueste zuerst), je_art = je Art und Herkunft, gesamt = über alles Gespeicherte (die letzten 500 Aufträge)."""
+    mit = [e for e in erledigt if e.get("ok") and (e.get("tokens_ein") or e.get("tokens_aus"))]
+    tage_map: dict[str, list] = {}
+    for e in mit:
+        tage_map.setdefault(str(e.get("zeit", ""))[:10], []).append(e)
+    je_tag = [{"tag": t, **_gruppe(l)} for t, l in sorted(tage_map.items(), reverse=True)[:tage]]
+    art_map: dict[tuple, list] = {}
+    for e in mit:
+        art_map.setdefault((e.get("art") or "", e.get("von") or ""), []).append(e)
+    je_art = sorted(({"art": a, "von": v, **_gruppe(l)} for (a, v), l in art_map.items()), key=lambda x: -x["anzahl"])
+    return {"je_tag": je_tag, "je_art": je_art, "gesamt": _gruppe(mit)}
+
+
+def tag_text(iso_tag: str, heute: datetime | None = None) -> str:
+    """„2026-12-02“ → „heute“, „gestern“ oder „Mo 30.11.“."""
+    try:
+        d = datetime.fromisoformat(iso_tag).date()
+    except (TypeError, ValueError):
+        return iso_tag
+    h = (heute or datetime.now()).date()
+    if d == h:
+        return "heute"
+    if (h - d).days == 1:
+        return "gestern"
+    return f"{['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'][d.weekday()]} {d:%d.%m.}"
 
 
 def zeit_text(iso: str, heute: datetime | None = None) -> str:
