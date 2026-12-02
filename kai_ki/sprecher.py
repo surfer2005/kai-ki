@@ -213,7 +213,8 @@ class Sprecher:
             self.stoppen()
             raise SprecherFehler("Sprecher startet nicht: " + ((erste or {}).get("fehler") or _log_ende(600)))
 
-    def sprechen(self, text: str, sprache: str = "de", lebhaft=None, tempo=None, stimme: dict | None = None, fortschritt=lambda t: None) -> tuple[bytes, float]:
+    def sprechen(self, text: str, sprache: str = "de", lebhaft=None, tempo=None, stimme: dict | None = None, fortschritt=lambda t: None,
+                 **_andere) -> tuple[bytes, float]:  # _andere: Angaben für Qwen3-TTS (modell, eingebaut) — hier ohne Bedeutung
         with self.lock:
             self.starten(fortschritt)
             probe = stimme_vorbereiten(__import__("base64").b64decode(stimme["data"]), stimme.get("mime", "audio/wav")) if stimme and stimme.get("data") else None

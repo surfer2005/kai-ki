@@ -30,6 +30,24 @@ ab 0.1.22 auch von **E-Mail-Postfächern** (iCloud, web.de, Outlook.com/Live, an
 Quelle liegt im KAI-Repo unter `edge/kai-ki/` und wird hierher gespiegelt. Release: Version in `kai_ki/__init__.py`
 anheben, Tag `vX.Y.Z` pushen → GitHub baut die App (macOS arm64) und legt das Release an.
 
+## Aussehen und zweiter Sprecher (ab 0.1.25)
+
+Peter 2026-12-02: „optisch schöner, ähnlich der Claude-App … auch den Hell-/Dunkel-Modus“ und „andere Sprachmodelle einbinden“.
+
+- **Seitenleiste links** statt Reiter oben: Gerät · Chat · Training · Aufräumen; unten der Stand der KI (Punkt + Text) und der
+  Umschalter **Hell · Wie macOS · Dunkel** (gemerkt in den Einstellungen, `aussehen`). Farben sind die von KAI
+  (`kai_ki/aussehen.py`, EINE Stelle; Widgets setzen keine festen Farben mehr, sondern einen Ton: `ton(label, "rot")`).
+  Fusion-Stil, damit die App auf jedem Mac gleich aussieht und dem Modus vollständig folgt.
+- **Zweiter Sprecher Qwen3-TTS** (Alibaba, Apache 2.0, Deutsch) über mlx-audio 0.6.6 (Apples MLX, eigene Umgebung unter
+  `sprecher-qwen/`, Modell `mlx-community/Qwen3-TTS-12Hz-1.7B-Base-bf16`, gut 4 GB beim ersten Mal). Wahl unter „Gerät“ → „Sprechen“
+  (`sprecher_modell`: chatterbox | qwen3); ein Sprechauftrag aus KAI kann ihn vorgeben (`sprecher`, KAI ab 2026-12-02).
+  - Mit Stimmprobe: Qwen3-TTS bildet sie nach; den gesprochenen Text der Probe schreibt der Hörer (Whisper) einmal mit, gemerkt je Probe.
+  - Ohne Stimmprobe: eingebaute **Männer- oder Frauenstimme** (`sprecher_stimme` bzw. `stimme_art` aus KAI) — einmal aus einer
+    Beschreibung entworfen (VoiceDesign-Modell), danach wie eine Stimmprobe nachgebildet, damit jeder Satz gleich klingt.
+  - Nur einer der beiden Sprecher läuft zur Zeit (der andere wird beendet, spart Arbeitsspeicher).
+- Prüfungen: `tests/test_aussehen.py`, `tests/test_sprecher_wahl.py`; die Fenstertests laufen auch unter Linux mit
+  `KAI_KI_FENSTER=1 QT_QPA_PLATFORM=offscreen`.
+
 ## Reiter „Aufräumen“ (ab 0.1.20)
 
 Ordner auf diesem Mac sortieren lassen (Peter 2026-11-22: „Könnte ich meiner KI sagen: räum die Dokumente auf?“). Alles läuft

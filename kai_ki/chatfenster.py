@@ -13,12 +13,13 @@ from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import (QApplication, QCheckBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton,
                                QTextBrowser, QToolButton, QVBoxLayout, QWidget)
 
+from .aussehen import farbe, ton
 from .engine import chat_nachrichten
 from .gespraech import system_text, verlauf_markdown, vorlese_text, wav_aus_pcm
 from .seite import texterkennung, zu_png
 
-KAI_GRUEN = "#1F6E5C"
-ROT = "#b3412f"
+LEER = ("## Wie kann ich helfen?\n\n*Frag die KI direkt auf diesem Mac — ohne KAI, ohne Netz. "
+        "Das Modell vorher unter „Gerät“ starten.*")
 
 
 class ChatBote(QObject):
@@ -63,8 +64,8 @@ class ChatFenster(QWidget):
         self.bote.vorgelesen.connect(self.vorgelesen)
 
         lay = QVBoxLayout(self)
-        self.anzeige = QTextBrowser(); self.anzeige.setOpenExternalLinks(False)
-        self.anzeige.setMarkdown("_Frag die KI direkt auf diesem Mac — ohne KAI, ohne Netz. Modell vorher im Reiter „Gerät“ starten._")
+        self.anzeige = QTextBrowser(); self.anzeige.setOpenExternalLinks(False); self.anzeige.setObjectName("chatverlauf")
+        self.anzeige.setMarkdown(LEER)
         lay.addWidget(self.anzeige, 1)
 
         # Eingabefeld wie in KAI: abgerundet, + links, Mikrofon und Senden rechts
@@ -81,7 +82,7 @@ class ChatFenster(QWidget):
         zeile.addWidget(self.mikro, 0, Qt.AlignBottom); zeile.addWidget(self.senden_knopf, 0, Qt.AlignBottom)
         lay.addWidget(self.feld)
         unten = QHBoxLayout()
-        self.hinweis = QLabel(""); self.hinweis.setStyleSheet("color:#777"); self.hinweis.setWordWrap(True)
+        self.hinweis = QLabel(""); ton(self.hinweis, "leise"); self.hinweis.setWordWrap(True)
         neu = QPushButton("Neues Gespräch"); neu.clicked.connect(self.neu)
         unten.addWidget(self.hinweis, 1); unten.addWidget(neu)
         lay.addLayout(unten)
@@ -98,16 +99,22 @@ class ChatFenster(QWidget):
 
     # ---------- Aussehen ----------
     def stil(self, rot: bool):
-        rand = ROT if rot else "palette(mid)"
+        """Eingabefeld wie in der Claude-App: abgerundete Karte, Farben aus dem aktuellen Modus (hell/dunkel)."""
+        self._rot = rot
+        rand = farbe("rot") if rot else farbe("linie_stark")
         self.feld.setStyleSheet(f"""
-            QFrame#feld {{ border: 1px solid {rand}; border-radius: 21px; background: palette(base); }}
-            QPlainTextEdit {{ background: transparent; border: none; font-size: 14px; }}
-            QToolButton {{ border: none; border-radius: 17px; font-size: 17px; background: transparent; }}
-            QToolButton:hover {{ background: palette(midlight); }}
-            QToolButton#senden {{ background: {KAI_GRUEN}; color: white; font-weight: bold; }}
-            QToolButton#senden:disabled {{ background: #9fb8b0; }}
-            QToolButton#rot {{ background: {ROT}; color: white; }}
+            QFrame#feld {{ border: 1px solid {rand}; border-radius: 22px; background: {farbe('flaeche')}; }}
+            QPlainTextEdit {{ background: transparent; border: none; font-size: 14px; color: {farbe('text')}; }}
+            QToolButton {{ border: none; border-radius: 17px; font-size: 17px; background: transparent; color: {farbe('leise')}; }}
+            QToolButton:hover {{ background: {farbe('flaeche2')}; }}
+            QToolButton#senden {{ background: {farbe('primaer')}; color: {farbe('primaer_text')}; font-weight: bold; }}
+            QToolButton#senden:disabled {{ background: {farbe('primaer_weich')}; color: {farbe('blass')}; }}
+            QToolButton#rot {{ background: {farbe('rot')}; color: {farbe('flaeche')}; }}
         """)
+
+    def aussehen_auffrischen(self):
+        """Nach dem Umschalten Hell/Dunkel: Eingabefeld neu einfärben."""
+        self.stil(getattr(self, "_rot", False))
 
     def hoehe_anpassen(self):
         zeilen = max(1, min(6, int(self.eingabe.document().size().height())))
@@ -120,7 +127,7 @@ class ChatFenster(QWidget):
         if self.laeuft:
             return
         self.nachrichten = []; self.anhang = None; self.hinweis.setText("")
-        self.anzeige.setMarkdown("_Neues Gespräch._")
+        self.anzeige.setMarkdown(LEER)
 
     def anhang_waehlen(self):
         pfad, _ = QFileDialog.getOpenFileName(self, "Bild oder PDF anhängen", str(Path.home()), "Bilder und PDF (*.png *.jpg *.jpeg *.webp *.pdf)")
@@ -273,7 +280,7 @@ class ChatFenster(QWidget):
     def aufnahme_zeit(self):
         if self.aufnahme:
             s = int(time.time() - self.aufnahme[4])
-            self.aufnahme_text.setText(f"<span style='color:{ROT}'>●</span> Aufnahme {s} s — sprich deine Frage")
+            self.aufnahme_text.setText(f"<span style='color:{farbe('rot')}'>●</span> Aufnahme {s} s — sprich deine Frage")
             if s >= 120:
                 self.aufnahme_beenden()
 

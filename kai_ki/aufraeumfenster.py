@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QC
                                QStyledItemDelegate, QStyleOptionButton, QTableWidget, QTableWidgetItem, QTreeWidget, QTreeWidgetItem,
                                QVBoxLayout, QWidget)
 
+from .aussehen import TOENE, farbe as modusfarbe, ton
 from . import aufraeumen as af
 from . import einstellungen, microsoft
 from . import postfach as pf
@@ -103,8 +104,19 @@ class HaekchenKopf(QHeaderView):
         super().mousePressEvent(ev)
 
 
+def _farbe(alt: str) -> QColor:
+    """Feste Farbe (GRUEN, ROT …) als Farbe des aktuellen Modus (hell/dunkel)."""
+    return QColor(modusfarbe(TOENE.get(str(alt).lower(), "leise")))
+
+
+def _ungueltig() -> QColor:
+    """Hintergrund einer ungültigen Zelle: Rot, durchscheinend — lesbar in hell und dunkel."""
+    c = QColor(modusfarbe("rot")); c.setAlpha(55)
+    return c
+
+
 def _text(t: str, farbe: str = GRAU) -> QLabel:
-    lab = QLabel(t); lab.setWordWrap(True); lab.setStyleSheet(f"color:{farbe}")
+    lab = QLabel(t); lab.setWordWrap(True); ton(lab, farbe)
     return lab
 
 
@@ -147,7 +159,7 @@ class KontoDialog(QDialog):
         self.form.addRow("Verschlüsselung:", self.sicherheit)
         self.form.addRow("Client-ID (Microsoft):", self.client_id)
         self.hinweis = QLabel(); self.hinweis.setWordWrap(True); self.hinweis.setTextFormat(Qt.RichText)
-        self.hinweis.setOpenExternalLinks(True); self.hinweis.setStyleSheet(f"color:{GRAU}")
+        self.hinweis.setOpenExternalLinks(True); ton(self.hinweis, GRAU)
         lay.addWidget(self.hinweis)
         self.status = _text(""); lay.addWidget(self.status)
         z = QHBoxLayout(); z.addStretch()
@@ -187,7 +199,7 @@ class KontoDialog(QDialog):
         return d
 
     def _status(self, text, farbe=GRAU):
-        self.status.setText(text); self.status.setStyleSheet(f"color:{farbe}")
+        self.status.setText(text); ton(self.status, farbe)
 
     def pruefen(self):
         try:
@@ -301,7 +313,7 @@ class AufraeumFenster(QWidget):
 
         self.ordner_zeile = QWidget(); z1 = QHBoxLayout(self.ordner_zeile); z1.setContentsMargins(0, 0, 0, 0)
         self.ordner_knopf = QPushButton("Startordner wählen …"); self.ordner_knopf.clicked.connect(self.ordner_waehlen)
-        self.ordner_text = QLabel("Noch kein Ordner gewählt."); self.ordner_text.setStyleSheet(f"color:{GRAU}")
+        self.ordner_text = QLabel("Noch kein Ordner gewählt."); ton(self.ordner_text, GRAU)
         self.ordner_text.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         z1.addWidget(self.ordner_knopf); z1.addWidget(self.ordner_text, 1); lay.addWidget(self.ordner_zeile)
 
@@ -462,7 +474,7 @@ class AufraeumFenster(QWidget):
         self.pf_archiv_haken.setToolTip("Vor dem Verschieben wird jede Mail als Datei (.eml) in den gewählten Ordner kopiert — "
                                         "immer ein neuer Dateiname, nie überschrieben.")
         self.pf_archiv_knopf = QPushButton("Ordner wählen …"); self.pf_archiv_knopf.clicked.connect(self.archiv_waehlen)
-        self.pf_archiv_text = QLabel("—"); self.pf_archiv_text.setStyleSheet(f"color:{GRAU}")
+        self.pf_archiv_text = QLabel("—"); ton(self.pf_archiv_text, GRAU)
         self.pf_archiv_text.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         z.addWidget(self.pf_ungelesen); z.addSpacing(10); z.addWidget(self.pf_archiv_haken); z.addWidget(self.pf_archiv_knopf)
         z.addWidget(self.pf_archiv_text, 1); v.addLayout(z)
@@ -693,7 +705,7 @@ class AufraeumFenster(QWidget):
         self.zurueck_knopf.setEnabled(not laeuft and any(not l["rueckgaengig"] for l in af.laeufe(self._prot_aktuell())))
 
     def _meldung(self, text: str, farbe: str = GRAU):
-        self.stand_text.setText(text); self.stand_text.setStyleSheet(f"color:{farbe}")
+        self.stand_text.setText(text); ton(self.stand_text, farbe)
 
     def _filter(self) -> str:
         b = self.filter_gruppe.checkedButton()
@@ -1098,12 +1110,12 @@ class AufraeumFenster(QWidget):
         hinweis = QTableWidgetItem(f"{titel} – {e['grund']}" if e.get("grund") else titel)
         hinweis.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable); hinweis.setToolTip(hinweis.text())
         if farbe:
-            hinweis.setForeground(QBrush(QColor(farbe)))
+            hinweis.setForeground(QBrush(_farbe(farbe)))
         if e.get("ordner_ungueltig"):
-            ordner.setText(e["ordner_ungueltig"]); ordner.setBackground(QBrush(QColor("#f6d5cf")))
+            ordner.setText(e["ordner_ungueltig"]); ordner.setBackground(QBrush(_ungueltig()))
             ordner.setToolTip(e.get("ordner_grund") or UNGUELTIG_ORDNER)
         if e.get("name_ungueltig"):
-            name.setText(e["name_ungueltig"]); name.setBackground(QBrush(QColor("#f6d5cf"))); name.setToolTip(UNGUELTIG_NAME)
+            name.setText(e["name_ungueltig"]); name.setBackground(QBrush(_ungueltig())); name.setToolTip(UNGUELTIG_NAME)
         for sp, item in ((SP_VERSCHIEBEN, v), (SP_DATEI, datei), (SP_ORDNER, ordner), (SP_UMBENENNEN, u), (SP_NAME, name), (SP_HINWEIS, hinweis)):
             self.tabelle.setItem(r, sp, item)
 
@@ -1220,7 +1232,7 @@ class AufraeumFenster(QWidget):
             b = QTableWidgetItem(str(n)); b.setFlags(Qt.ItemIsEnabled); b.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
             c = QTableWidgetItem("neu" if neu else ""); c.setFlags(Qt.ItemIsEnabled)
             if neu:
-                c.setForeground(QBrush(QColor(GRUEN))); c.setToolTip("Gibt es noch nicht — wird beim Ausführen angelegt.")
+                c.setForeground(QBrush(_farbe(GRUEN))); c.setToolTip("Gibt es noch nicht — wird beim Ausführen angelegt.")
             self.ordner_tab.setItem(r, 0, a); self.ordner_tab.setItem(r, 1, b); self.ordner_tab.setItem(r, 2, c)
         self._fuellen = False
 

@@ -8,7 +8,8 @@ import sys
 
 import pytest
 
-pytestmark = pytest.mark.skipif(sys.platform != "darwin", reason="Fensteraufbau nur im macOS-Stil prüfbar")
+# Auf dem Mac immer; anderswo mit KAI_KI_FENSTER=1 (Qt „offscreen“) — seit 0.1.25 Fusion-Stil, also überall gleich gezeichnet
+pytestmark = pytest.mark.skipif(sys.platform != "darwin" and not os.environ.get("KAI_KI_FENSTER"), reason="Fensteraufbau nur im macOS-Stil prüfbar")
 
 
 @pytest.fixture()

@@ -1,0 +1,204 @@
+"""Aussehen der App (Peter 2026-12-02: „optisch schöner, ähnlich deiner [der Claude-App] … auch den Hell-/Dunkel-Modus, den liebe ich so“).
+EINE Stelle für Farben, Schrift und Formen — die Farben sind die von KAI (client/src/styles/grundwerte.css), damit App und KAI
+gleich aussehen. Drei Modi: hell, dunkel, „system“ (folgt macOS). Umschalten wirkt sofort auf alle Fenster: Farben hängen nicht
+an einzelnen Widgets, sondern an Eigenschaften (`ton`, `primaer`, …), die das gemeinsame Stylesheet auswertet."""
+from PySide6.QtCore import QByteArray, QSize, Qt
+from PySide6.QtGui import QColor, QGuiApplication, QIcon, QPainter, QPalette, QPixmap
+
+# KAI-Farben (grundwerte.css): hell und dunkel
+FARBEN = {
+    "hell": {
+        "bg": "#F3F1EA", "leiste": "#EBE8DE", "flaeche": "#FFFFFF", "flaeche2": "#EFECE3", "flaeche3": "#E4DFD1",
+        "linie": "#DCD7C8", "linie_stark": "#C7C0AC", "text": "#17211F", "leise": "#57625A", "blass": "#8B948C",
+        "primaer": "#1F6E5C", "primaer_hover": "#154E41", "primaer_text": "#FFFFFF", "primaer_weich": "#DCEBE4",
+        "gruen": "#3F7A45", "rot": "#A8402A", "gelb": "#7A5512", "blau": "#2F6083",
+    },
+    "dunkel": {
+        "bg": "#101613", "leiste": "#0C110F", "flaeche": "#161D1A", "flaeche2": "#212B26", "flaeche3": "#2A3530",
+        "linie": "#2B342E", "linie_stark": "#3A453D", "text": "#ECE8DC", "leise": "#AFB7AC", "blass": "#71786F",
+        "primaer": "#54BC9F", "primaer_hover": "#7ACDB4", "primaer_text": "#10241D", "primaer_weich": "#1D3B33",
+        "gruen": "#7DBE84", "rot": "#E08A73", "gelb": "#D9AE5F", "blau": "#7FB1D6",
+    },
+}
+MODI = ("hell", "system", "dunkel")
+
+# Ältere Stellen setzten feste Farben — sie werden auf Töne abgebildet, damit sie in beiden Modi lesbar sind
+TOENE = {"#2e7d5b": "gruen", "#b3412f": "rot", "#9a6b0f": "gelb", "#666": "leise", "#777": "leise", "#888": "leise",
+         "#1f6e5c": "gruen", "gruen": "gruen", "rot": "rot", "gelb": "gelb", "leise": "leise", "blau": "blau"}
+
+# Schlichte Strich-Symbole (24 × 24) — wie in der Claude-App, ohne Bilddateien
+SYMBOLE = {
+    "geraet": '<rect x="4" y="4" width="16" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+    "chat": '<path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-7l-4 3v-3H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/>',
+    "training": '<path d="M12 3l1.8 4.6L18.5 9l-4.7 1.4L12 15l-1.8-4.6L5.5 9l4.7-1.4z"/><path d="M18 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/>',
+    "aufraeumen": '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+    "sonne": '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+    "mond": '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',
+    "system": '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M12 4v13"/><path d="M8 21h8"/>',
+}
+
+_aktuell = {"modus": "system", "name": "hell"}
+
+
+def system_dunkel() -> bool:
+    """Ist macOS gerade dunkel? (Qt 6.5+: styleHints().colorScheme())"""
+    try:
+        return QGuiApplication.styleHints().colorScheme() == Qt.ColorScheme.Dark
+    except Exception:  # noqa: BLE001 — ältere Qt-Fassung: hell
+        return False
+
+
+def name_fuer(modus: str) -> str:
+    """'hell' | 'dunkel' — „system“ wird nach macOS aufgelöst."""
+    if modus == "dunkel":
+        return "dunkel"
+    if modus == "hell":
+        return "hell"
+    return "dunkel" if system_dunkel() else "hell"
+
+
+def farbe(name: str) -> str:
+    return FARBEN[_aktuell["name"]].get(name, name)
+
+
+def symbol(name: str, farbe_name: str = "leise", groesse: int = 18) -> QIcon:
+    """Strich-Symbol in der Farbe des aktuellen Modus (QtSvg; fehlt es, ein leeres Symbol)."""
+    try:
+        from PySide6.QtSvg import QSvgRenderer
+    except ImportError:
+        return QIcon()
+    f = farbe(farbe_name)
+    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="{f}" stroke-width="1.7" '
+           f'stroke-linecap="round" stroke-linejoin="round">{SYMBOLE[name]}</svg>')
+    r = QSvgRenderer(QByteArray(svg.encode()))
+    pm = QPixmap(QSize(groesse * 2, groesse * 2)); pm.fill(Qt.transparent)
+    p = QPainter(pm); r.render(p); p.end()
+    pm.setDevicePixelRatio(2)
+    return QIcon(pm)
+
+
+def ton(widget, farbe_oder_ton: str) -> None:
+    """Textfarbe über einen Ton (gruen, rot, gelb, leise, blau) — folgt dem Modus. Statt setStyleSheet("color:…")."""
+    t = TOENE.get(str(farbe_oder_ton).lower(), "leise")
+    widget.setStyleSheet("")
+    widget.setProperty("ton", t)
+    widget.style().unpolish(widget); widget.style().polish(widget)
+
+
+def primaer(knopf) -> None:
+    """Hauptknopf einer Seite (grün gefüllt)."""
+    knopf.setProperty("primaer", True)
+    knopf.style().unpolish(knopf); knopf.style().polish(knopf)
+
+
+def stylesheet(n: str) -> str:
+    c = FARBEN[n]
+    return f"""
+    QWidget {{ color: {c['text']}; font-size: 13px; }}
+    QMainWindow, QWidget#inhalt, QScrollArea, QScrollArea > QWidget > QWidget#seite {{ background: {c['bg']}; }}
+    QWidget#seite {{ background: {c['bg']}; }}
+    QScrollArea {{ border: none; }}
+    QWidget#seitenleiste {{ background: {c['leiste']}; border-right: 1px solid {c['linie']}; }}
+    QLabel#marke {{ font-size: 17px; font-weight: 700; color: {c['text']}; }}
+    QLabel#marke_klein {{ color: {c['blass']}; font-size: 11px; }}
+    QListWidget#nav {{ background: transparent; border: none; outline: none; font-size: 14px; }}
+    QListWidget#nav::item {{ padding: 7px 10px; margin: 1px 8px; border-radius: 8px; color: {c['text']}; }}
+    QListWidget#nav::item:hover:!selected {{ background: {c['flaeche2']}; }}
+    QListWidget#nav::item:selected {{ background: {c['flaeche3']}; color: {c['text']}; font-weight: 600; }}
+    QLabel#seitentitel {{ font-size: 22px; font-weight: 700; }}
+    QLabel#untertitel {{ color: {c['leise']}; font-size: 13px; }}
+    QLabel#leer_titel {{ font-size: 26px; font-weight: 600; color: {c['text']}; }}
+    QGroupBox {{ background: {c['flaeche']}; border: 1px solid {c['linie']}; border-radius: 12px; margin-top: 24px;
+                 padding: 4px 6px 4px 6px; font-weight: 600; }}
+    QGroupBox::title {{ subcontrol-origin: margin; subcontrol-position: top left; left: 2px; top: 2px; padding: 0 2px;
+                        color: {c['text']}; font-size: 14px; font-weight: 600; }}
+    QGroupBox QLabel, QGroupBox QCheckBox, QGroupBox QRadioButton {{ font-weight: 400; }}
+    QPushButton {{ background: {c['flaeche']}; border: 1px solid {c['linie_stark']}; border-radius: 8px; padding: 6px 14px;
+                   color: {c['text']}; font-weight: 500; }}
+    QPushButton:hover {{ background: {c['flaeche2']}; }}
+    QPushButton:pressed {{ background: {c['flaeche3']}; }}
+    QPushButton:disabled {{ color: {c['blass']}; border-color: {c['linie']}; background: {c['flaeche']}; }}
+    QPushButton[primaer="true"] {{ background: {c['primaer']}; color: {c['primaer_text']}; border: 1px solid {c['primaer']}; }}
+    QPushButton[primaer="true"]:hover {{ background: {c['primaer_hover']}; border-color: {c['primaer_hover']}; }}
+    QPushButton[primaer="true"]:disabled {{ background: {c['primaer_weich']}; border-color: {c['primaer_weich']}; color: {c['blass']}; }}
+    QPushButton:checked {{ background: {c['flaeche3']}; border: 1px solid {c['primaer']}; color: {c['text']}; }}
+    QPushButton:flat {{ border: none; background: transparent; }}
+    QLineEdit, QComboBox {{ background: {c['flaeche']}; border: 1px solid {c['linie_stark']};
+                   border-radius: 8px; padding: 5px 9px; color: {c['text']}; selection-background-color: {c['primaer_weich']};
+                   selection-color: {c['text']}; }}
+    QLineEdit:focus, QComboBox:focus, QPlainTextEdit:focus {{ border: 1px solid {c['primaer']}; }}
+    QComboBox::drop-down {{ border: none; width: 22px; }}
+    QComboBox QAbstractItemView {{ background: {c['flaeche']}; border: 1px solid {c['linie']}; selection-background-color: {c['flaeche3']};
+                   selection-color: {c['text']}; outline: none; }}
+    QListWidget, QTreeWidget, QTableWidget, QTableView, QTreeView, QListView, QPlainTextEdit, QTextEdit {{ background: {c['flaeche']};
+                   border: 1px solid {c['linie']}; border-radius: 8px; color: {c['text']}; alternate-background-color: {c['flaeche2']};
+                   selection-background-color: {c['primaer_weich']}; selection-color: {c['text']}; }}
+    QTextBrowser {{ background: {c['flaeche']}; border: 1px solid {c['linie']}; border-radius: 10px; color: {c['text']}; }}
+    QTextBrowser#chatverlauf {{ background: {c['bg']}; border: none; }}
+    QHeaderView::section {{ background: {c['flaeche2']}; color: {c['leise']}; border: none; border-bottom: 1px solid {c['linie']};
+                   padding: 5px 8px; font-weight: 600; }}
+    QTableCornerButton::section {{ background: {c['flaeche2']}; border: none; }}
+    QProgressBar {{ background: {c['flaeche2']}; border: none; border-radius: 5px; height: 10px; text-align: center; color: {c['leise']}; }}
+    QProgressBar::chunk {{ background: {c['primaer']}; border-radius: 5px; }}
+    QTabWidget::pane {{ border: 1px solid {c['linie']}; border-radius: 10px; background: {c['flaeche']}; top: -1px; }}
+    QTabBar::tab {{ background: transparent; color: {c['leise']}; padding: 6px 14px; border: none; border-bottom: 2px solid transparent; }}
+    QTabBar::tab:selected {{ color: {c['text']}; border-bottom: 2px solid {c['primaer']}; font-weight: 600; }}
+    QSplitter::handle {{ background: {c['linie']}; }}
+    QToolTip {{ background: {c['flaeche']}; color: {c['text']}; border: 1px solid {c['linie']}; padding: 4px 6px; }}
+    QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
+    QScrollBar::handle:vertical {{ background: {c['linie_stark']}; border-radius: 4px; min-height: 28px; }}
+    QScrollBar:horizontal {{ background: transparent; height: 10px; margin: 2px; }}
+    QScrollBar::handle:horizontal {{ background: {c['linie_stark']}; border-radius: 4px; min-width: 28px; }}
+    QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::sub-page {{ background: none; border: none; width: 0; height: 0; }}
+    QLabel[ton="leise"], QPushButton[ton="leise"] {{ color: {c['leise']}; }}
+    QLabel[ton="gruen"] {{ color: {c['gruen']}; }}
+    QLabel[ton="rot"] {{ color: {c['rot']}; }}
+    QLabel[ton="gelb"] {{ color: {c['gelb']}; }}
+    QLabel[ton="blau"] {{ color: {c['blau']}; }}
+    QWidget#modusleiste {{ background: {c['flaeche2']}; border: 1px solid {c['linie']}; border-radius: 15px; }}
+    QToolButton[modus] {{ border: none; border-radius: 12px; padding: 3px; background: transparent; }}
+    QToolButton[modus]:hover {{ background: {c['flaeche3']}; }}
+    QToolButton[modus][an="true"] {{ background: {c['flaeche']}; border: 1px solid {c['linie']}; }}
+    QLabel#statuspunkt {{ font-size: 15px; }}
+    """
+
+
+def palette(n: str) -> QPalette:
+    c = FARBEN[n]
+    p = QPalette()
+    for rolle, wert in ((QPalette.Window, c["bg"]), (QPalette.WindowText, c["text"]), (QPalette.Base, c["flaeche"]),
+                        (QPalette.AlternateBase, c["flaeche2"]), (QPalette.Text, c["text"]), (QPalette.Button, c["flaeche"]),
+                        (QPalette.ButtonText, c["text"]), (QPalette.Highlight, c["primaer"]), (QPalette.HighlightedText, c["primaer_text"]),
+                        (QPalette.PlaceholderText, c["blass"]), (QPalette.ToolTipBase, c["flaeche"]), (QPalette.ToolTipText, c["text"]),
+                        (QPalette.Mid, c["linie_stark"]), (QPalette.Midlight, c["flaeche2"]), (QPalette.Light, c["flaeche"]),
+                        (QPalette.Dark, c["linie_stark"]), (QPalette.Link, c["primaer"]), (QPalette.BrightText, c["rot"])):
+        p.setColor(rolle, QColor(wert))
+    p.setColor(QPalette.Disabled, QPalette.Text, QColor(c["blass"]))
+    p.setColor(QPalette.Disabled, QPalette.ButtonText, QColor(c["blass"]))
+    p.setColor(QPalette.Disabled, QPalette.WindowText, QColor(c["blass"]))
+    return p
+
+
+def anwenden(app, modus: str) -> str:
+    """Modus setzen (hell | dunkel | system) — Fusion-Stil, KAI-Farben, gemeinsames Stylesheet. Gibt 'hell'/'dunkel' zurück."""
+    modus = modus if modus in MODI else "system"
+    try:                                          # erst die eigene Vorgabe lösen, sonst liest „system“ nur sich selbst
+        app.styleHints().unsetColorScheme()
+    except Exception:  # noqa: BLE001 — Qt < 6.8
+        pass
+    n = name_fuer(modus)
+    _aktuell.update(modus=modus, name=n)
+    if app.style().objectName().lower() != "fusion":
+        app.setStyle("Fusion")                    # gleiche Optik auf jedem Mac, folgt der Palette vollständig
+    if modus != "system":
+        try:                                      # Qt 6.8: auch die Systemteile (Menüs, Dialoge) passend
+            app.styleHints().setColorScheme(Qt.ColorScheme.Dark if n == "dunkel" else Qt.ColorScheme.Light)
+        except Exception:  # noqa: BLE001
+            pass
+    app.setPalette(palette(n))
+    app.setStyleSheet(stylesheet(n))
+    return n
+
+
+def aktuell() -> dict:
+    return dict(_aktuell)

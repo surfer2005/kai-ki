@@ -20,7 +20,7 @@ jobs:
       - name: App bauen
         run: |
           pyinstaller --noconfirm --windowed --name "KAI KI" --osx-bundle-identifier de.bsb.kai-ki \
-            --collect-all pypdfium2 --hidden-import Vision --hidden-import Quartz --hidden-import Foundation --collect-submodules num2words \
+            --collect-all pypdfium2 --hidden-import PySide6.QtSvg --hidden-import Vision --hidden-import Quartz --hidden-import Foundation --collect-submodules num2words \
             --add-data "training:training" start.py
           # Reiter „Training“ startet training/trainieren.py aus der App — fehlt es im Paket, trainiert niemand
           find "dist/KAI KI.app" -path "*training/trainieren.py" | grep -q . && find "dist/KAI KI.app" -path "*training/zusammenfuehren.py" | grep -q .

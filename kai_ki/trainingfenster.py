@@ -10,6 +10,7 @@ from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtWidgets import (QComboBox, QFileDialog, QFrame, QGroupBox, QHBoxLayout, QLabel, QMessageBox, QPlainTextEdit,
                                QProgressBar, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
 
+from .aussehen import ton
 from . import training as tr
 from .einstellungen import bezeichnung, verbindungen
 
@@ -32,7 +33,7 @@ def _gruppe(titel: str) -> tuple[QGroupBox, QVBoxLayout]:
 
 
 def _text(t: str, farbe: str = GRAU) -> QLabel:
-    lab = QLabel(t); lab.setWordWrap(True); lab.setStyleSheet(f"color:{farbe}")
+    lab = QLabel(t); lab.setWordWrap(True); ton(lab, farbe)
     return lab
 
 
@@ -64,7 +65,7 @@ class TrainingFenster(QScrollArea):
         self.holen_knopf = QPushButton("Aus KAI holen"); self.holen_knopf.clicked.connect(self.holen)
         z2.addWidget(self.quelle, 1); z2.addWidget(self.holen_knopf); v2.addLayout(z2)
         self.daten_text = _text("Noch keine Trainingsdaten geholt."); v2.addWidget(self.daten_text)
-        datei_knopf = QPushButton("Stattdessen eine Datei wählen …"); datei_knopf.setFlat(True); datei_knopf.setStyleSheet(f"color:{GRAU}; text-align:left")
+        datei_knopf = QPushButton("Stattdessen eine Datei wählen …"); datei_knopf.setFlat(True); datei_knopf.setStyleSheet("text-align:left"); datei_knopf.setProperty("ton", "leise")
         datei_knopf.clicked.connect(self.datei_waehlen); v2.addWidget(datei_knopf, 0, Qt.AlignLeft)
         lay.addWidget(g2)
 
@@ -107,12 +108,12 @@ class TrainingFenster(QScrollArea):
             i = next((i for i in range(self.quelle.count()) if self.quelle.itemData(i) == aktuell), 0)
             self.quelle.setCurrentIndex(i)
         if tr.eingerichtet():
-            self.einricht_text.setText("Eingerichtet."); self.einricht_text.setStyleSheet(f"color:{GRUEN}")
+            self.einricht_text.setText("Eingerichtet."); ton(self.einricht_text, GRUEN)
             self.einricht_knopf.setText("Erneut einrichten")
         else:
             self.einricht_text.setText("Lädt die Werkzeuge für das Training (einige Minuten, ca. 2 GB). Das Grundmodell (ca. 19 GB) "
                                        "lädt das Training beim ersten Lauf selbst.")
-            self.einricht_text.setStyleSheet(f"color:{GRAU}")
+            ton(self.einricht_text, GRAU)
         self._knoepfe()
         info = tr.eigenes_info()
         if info:
@@ -154,7 +155,7 @@ class TrainingFenster(QScrollArea):
 
     def _eingerichtet(self, fehler: str):
         if fehler:
-            self.einricht_text.setText(f"Einrichten hat nicht geklappt: {fehler}"); self.einricht_text.setStyleSheet(f"color:{ROT}")
+            self.einricht_text.setText(f"Einrichten hat nicht geklappt: {fehler}"); ton(self.einricht_text, ROT)
             self.einricht_knopf.setEnabled(True)
             return
         self.schritt.setText("Bereit — jetzt die Trainingsdaten holen.")
@@ -165,7 +166,7 @@ class TrainingFenster(QScrollArea):
         v = self.quelle.currentData()
         if not v:
             return
-        self.holen_knopf.setEnabled(False); self.daten_text.setText("Trainingsdaten werden geholt …"); self.daten_text.setStyleSheet(f"color:{GRAU}")
+        self.holen_knopf.setEnabled(False); self.daten_text.setText("Trainingsdaten werden geholt …"); ton(self.daten_text, GRAU)
         quelle = bezeichnung(v["kai_url"])
 
         def arbeit():
@@ -187,14 +188,14 @@ class TrainingFenster(QScrollArea):
     def _daten(self, datei: str, n: int, quelle: str, fehler: str):
         if fehler:
             self.datei = None
-            self.daten_text.setText(f"Holen hat nicht geklappt: {fehler}"); self.daten_text.setStyleSheet(f"color:{ROT}")
+            self.daten_text.setText(f"Holen hat nicht geklappt: {fehler}"); ton(self.daten_text, ROT)
         else:
             self.datei = Path(datei)
             hinweis = " — das ist wenig, die Wirkung bleibt klein (ab etwa 300 lohnt es sich deutlich)." if n < 300 else "."
             if n < 20:
                 hinweis = " — für ein Training zu wenig. In KAI erst weitere Antworten „für Training freigeben“."
             self.daten_text.setText(f"{n} Beispiele aus {quelle}{hinweis}")
-            self.daten_text.setStyleSheet(f"color:{ROT if n < 20 else GRUEN}")
+            ton(self.daten_text, ROT if n < 20 else GRUEN)
             if n < 20:
                 self.datei = None
         self._knoepfe()
@@ -210,7 +211,7 @@ class TrainingFenster(QScrollArea):
             if frage != QMessageBox.Yes:
                 return
             self.ki_anhalten()
-        self.protokoll.clear(); self.balken.setValue(0); self.schritt.setText("Startet …"); self.schritt.setStyleSheet(f"color:{GRAU}")
+        self.protokoll.clear(); self.balken.setValue(0); self.schritt.setText("Startet …"); ton(self.schritt, GRAU)
         self.lauf = tr.Trainingslauf(self.datei, zeile=lambda z, st: self.bote.zeile.emit(z, st))
         self._knoepfe()
 
@@ -240,12 +241,12 @@ class TrainingFenster(QScrollArea):
             satz = "Fertig — das angepasste Modell liegt bereit."
             if vn is not None and nn is not None:
                 satz += f" Fehlerwert {self._zahl(vn)} → {self._zahl(nn)} ({'besser' if nn < vn else 'nicht besser — im Systemcheck prüfen'})."
-            self.schritt.setText(satz); self.schritt.setStyleSheet(f"color:{GRUEN}")
+            self.schritt.setText(satz); ton(self.schritt, GRUEN)
             if self.datei and tr.DATEN in self.datei.parents:       # aus KAI geholte Daten nicht liegen lassen
                 self.datei.unlink(missing_ok=True); self.datei = None
                 self.daten_text.setText("Trainingsdaten nach dem Training gelöscht.")
         else:
-            self.schritt.setText(f"Training nicht fertig: {stand.get('fehler') or 'unbekannter Fehler'}"); self.schritt.setStyleSheet(f"color:{ROT}")
+            self.schritt.setText(f"Training nicht fertig: {stand.get('fehler') or 'unbekannter Fehler'}"); ton(self.schritt, ROT)
         self.auffrischen()
 
     # ---------- 4 Ergebnis ----------

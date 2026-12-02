@@ -1,6 +1,6 @@
 """Der Arbeitsablauf: bei KAI melden, Auftrag holen, Seite vorbereiten, Modell fragen, Ergebnis zurück.
 Drei Auftragsarten: „lesen“ (Seite → JSON, Bildmodell), „chat“ (Gespräch aus KAI, Antwort wird beim Schreiben
-zurückgemeldet) und „sprechen“ (Text → Tonspur, Chatterbox in sprecher.py)."""
+zurückgemeldet) und „sprechen“ (Text → Tonspur: Chatterbox in sprecher.py oder Qwen3-TTS in sprecher_qwen.py, Wahl in sprecher_wahl.py)."""
 import base64
 import threading
 import time
@@ -98,8 +98,9 @@ class Arbeiter(threading.Thread):
             if time.time() - letzt[0] > 15:
                 letzt[0] = time.time(); self.melden_kai("laedt", text)
         try:
+            # sprecher (chatterbox | qwen3) und stimme_art (weiblich | maennlich) gibt KAI ab 2026-12-02 mit; fehlt es, gilt die App-Einstellung
             wav, sekunden = self.sprecher.sprechen(a.get("text") or "", a.get("sprache") or "de", a.get("lebhaft"), a.get("tempo"),
-                                                   a.get("stimme"), fortschritt=fortschritt)
+                                                   a.get("stimme"), fortschritt=fortschritt, modell=a.get("sprecher"), eingebaut=a.get("stimme_art"))
             dauer = int((time.time() - beginn) * 1000)
             self.kai.ergebnis(a["id"], text=f"{sekunden:.1f} s Ton", dauer_ms=dauer, ton=base64.b64encode(wav).decode("ascii"))
             self.erledigt({"id": a["id"], "dauer_s": dauer / 1000, "ok": True, "tokens": 0, "art": "sprechen", "ton_s": sekunden})
