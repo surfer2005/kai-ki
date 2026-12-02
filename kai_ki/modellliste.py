@@ -30,6 +30,10 @@ class ModellListe(QWidget):
         k = QLabel("Nur hier wird geladen — im Hintergrund, KAI und Chat rechnen weiter. Was auf dem Mac liegt, erscheint in den "
                    "Auswahlfeldern (Chat und KAI-Dienst).")
         k.setWordWrap(True); ton(k, "leise"); lay.addWidget(k)
+        # Was die App über diesen Mac weiß (Peter 02.12.: „wird der Rechner erkannt?“ — bei den Mac-mini-Modellen stand kein „Laden“)
+        self.mac = QLabel(f"Dieser Mac: {ram} GB Arbeitsspeicher" if ram else "Arbeitsspeicher dieses Macs unbekannt — Modelle mit "
+                          "Mindestspeicher lassen sich dann nicht laden.")
+        self.mac.setObjectName("gruppenkopf"); lay.addWidget(self.mac)
         self.raster_box = QWidget(); self.raster = QGridLayout(self.raster_box)
         self.raster.setContentsMargins(0, 0, 0, 0); self.raster.setHorizontalSpacing(14); self.raster.setVerticalSpacing(6)
         self.raster.setColumnStretch(0, 1); self.raster.setColumnMinimumWidth(0, 250)

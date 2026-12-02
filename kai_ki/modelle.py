@@ -81,27 +81,55 @@ def parallel_passt(kai_key: str, chat_key: str, ram: int | None) -> bool:
     return ram >= gb(kai_key) + gb(chat_key) + 14 and ram >= ram_chat
 
 
-def _snapshot(python: Path, hf_home: Path, repo: str, fortschritt, erwartet_gb: float, halt: threading.Event) -> None:
+def gb_text(b: float) -> str:
+    """1.234.567.890 Bytes → „1,2“ (nur die Zahl, deutsch)."""
+    return f"{b / 1e9:.1f}".replace(".", ",")
+
+
+STILL_S = 180                        # so lange ohne neue Bytes → „hängt“ melden (Peter 02.12.: „lädt, aber kein Fortschritt“)
+
+
+def _snapshot(python: Path, hf_home: Path, repo: str, fortschritt, erwartet_gb: float, halt: threading.Event, log: Path) -> None:
     """Modell eines Sprechers/Hörers mit dessen eigener Python-Umgebung herunterladen (huggingface_hub — genau der Zwischenspeicher,
-    den mlx-audio bzw. mlx-whisper beim Start benutzt)."""
-    code = "import sys\nfrom huggingface_hub import snapshot_download\nsnapshot_download(sys.argv[1])\n"
+    den mlx-audio bzw. mlx-whisper beim Start benutzt). Ausgaben gehen in `log` (nie in eine ungelesene Leitung); steht der Download
+    STILL_S Sekunden, sagt der Stand das, statt bei 0 % zu bleiben."""
+    code = "import sys\nfrom huggingface_hub import snapshot_download\nprint(snapshot_download(sys.argv[1]), flush=True)\n"
     hf_home.mkdir(parents=True, exist_ok=True)
     anfang = engine.ordner_bytes(hf_home)
-    proc = subprocess.Popen([str(python), "-c", code, repo], env={**os.environ, "HF_HOME": str(hf_home)},
-                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    env = {**os.environ, "HF_HOME": str(hf_home), "HF_HUB_DISABLE_PROGRESS_BARS": "1"}
+    with open(log, "a", encoding="utf-8") as f:
+        f.write(f"\n--- {time.strftime('%Y-%m-%d %H:%M:%S')} Laden {repo} nach {hf_home}\n"); f.flush()
+        proc = subprocess.Popen([str(python), "-c", code, repo], env=env, stdout=f, stderr=subprocess.STDOUT)
+        vorher, geaendert, beginn = anfang, time.time(), time.time()
+        try:
+            while proc.poll() is None:
+                if halt.is_set():
+                    proc.terminate(); raise RuntimeError("abgebrochen")
+                jetzt = engine.ordner_bytes(hf_home)
+                if jetzt != vorher:
+                    vorher, geaendert = jetzt, time.time()
+                neu = max(0, jetzt - anfang)
+                pz = min(99, int(neu * 100 / (erwartet_gb * 1e9))) if erwartet_gb else 0
+                text = (f"Download {gb_text(neu)} von ca. {gb_text(erwartet_gb * 1e9)} GB ({pz} %)"
+                        + engine.tempo_text(neu, int(erwartet_gb * 1e9), time.time() - beginn))
+                still = int(time.time() - geaendert)
+                if still >= STILL_S:
+                    text += f" — seit {still // 60} min kein Fortschritt (Netz? Protokoll: {log.name})"
+                fortschritt(text, pz)
+                time.sleep(1)
+            if proc.returncode != 0:
+                f.flush()
+                raise RuntimeError(f"Download fehlgeschlagen (Code {proc.returncode}) — " + _ende(log))
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+
+
+def _ende(log: Path, n: int = 300) -> str:
     try:
-        while proc.poll() is None:
-            if halt.is_set():
-                proc.terminate(); raise RuntimeError("abgebrochen")
-            neu = max(0, engine.ordner_bytes(hf_home) - anfang)
-            pz = min(99, int(neu * 100 / (erwartet_gb * 1e9))) if erwartet_gb else 0
-            fortschritt(f"Download {neu / 1e9:.1f} von ca. {erwartet_gb:.1f} GB ({pz} %)".replace(".", ","), pz)
-            time.sleep(1)
-        if proc.returncode != 0:
-            raise RuntimeError("Download fehlgeschlagen: " + (proc.stderr.read() or "")[-400:])
-    finally:
-        if proc.poll() is None:
-            proc.kill()
+        return log.read_text("utf-8", errors="replace")[-n:].strip()
+    except OSError:
+        return f"siehe {log}"
 
 
 def laden(mid: str, fortschritt=lambda text, prozent: None, halt: threading.Event | None = None) -> None:
@@ -115,11 +143,12 @@ def laden(mid: str, fortschritt=lambda text, prozent: None, halt: threading.Even
     elif mid in ("qwen-klon", "qwen-entwurf"):
         from . import sprecher_qwen as q
         q.einrichten(melden)
-        _snapshot(q.PYTHON, q.QWEN / "hf", q.MODELL_KLON if mid == "qwen-klon" else q.MODELL_ENTWURF, fortschritt, TTS_GB, halt)
+        _snapshot(q.PYTHON, q.QWEN / "hf", q.MODELL_KLON if mid == "qwen-klon" else q.MODELL_ENTWURF, fortschritt, TTS_GB, halt,
+                  q.QWEN / "laden.log")
     elif mid == "whisper":
         from . import hoerer as h
         h.einrichten(melden)
-        _snapshot(h.PYTHON, h.HOERER / "hf", h.MODELL, fortschritt, 1.6, halt)
+        _snapshot(h.PYTHON, h.HOERER / "hf", h.MODELL, fortschritt, 1.6, halt, h.HOERER / "laden.log")
     elif mid == "chatterbox":
         from .sprecher import Sprecher                # lädt die Dateien, die Chatterbox selbst auswählt — einmal starten, dann aus
         s = Sprecher()

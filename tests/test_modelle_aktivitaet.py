@@ -171,6 +171,7 @@ def test_einstellungen_modelle_und_chat_modell(ordner, monkeypatch):
     f = app_modul.Fenster(); f.show(); app.processEvents()
     try:
         ml = f.modellliste
+        assert ml.mac.text() == "Dieser Mac: 16 GB Arbeitsspeicher"
         z27 = ml.zeilen["llm:qwen35-27b"]
         assert z27["aktion"].text() == "braucht ab 32 GB\nArbeitsspeicher" and "llm:qwen35-27b" not in ml.knoepfe
         assert "ab 32 GB" in z27["name"].text() and z27["groesse"].text() == "ca. 17,6 GB"
@@ -213,3 +214,23 @@ def test_einstellungen_modelle_und_chat_modell(ordner, monkeypatch):
         assert f.aktivitaet.kennzahlen["tokens_ein"].text() == "1.200"
     finally:
         f.tray.hide(); f.hide(); f.deleteLater(); app.processEvents()
+
+
+def test_snapshot_stand_protokoll_und_stillstand(ordner, monkeypatch):
+    """Peter 02.12.: „lädt seit 2 Minuten, aber kein Fortschritt“ — Ausgaben gehen ins Protokoll (keine ungelesene Leitung),
+    der Stand nennt „ca. 4,5 GB“ richtig und meldet Stillstand; ein Fehler bringt das Ende des Protokolls mit."""
+    import stat
+    import threading
+    py = ordner / "python-attrappe"
+    py.write_text("#!/bin/sh\nmkdir -p \"$HF_HOME/hub\"\necho \"lade $3\"\nsleep 2.5\n"
+                  "[ \"$3\" = kaputt ] && { echo 'HTTP 404 nicht gefunden'; exit 3; }\nexit 0\n")
+    py.chmod(py.stat().st_mode | stat.S_IXUSR)
+    monkeypatch.setattr(modelle, "STILL_S", 1)
+    staende = []
+    log = ordner / "laden.log"
+    modelle._snapshot(py, ordner / "hf", "mlx-community/x", lambda t, p: staende.append(t), 4.5, threading.Event(), log)
+    assert staende and staende[0].startswith("Download 0,0 von ca. 4,5 GB (0 %)")
+    assert any("kein Fortschritt" in t and "laden.log" in t for t in staende)
+    assert "lade mlx-community/x" in log.read_text()
+    with pytest.raises(RuntimeError, match="(?s)Code 3.*HTTP 404"):
+        modelle._snapshot(py, ordner / "hf", "kaputt", lambda t, p: None, 4.5, threading.Event(), log)

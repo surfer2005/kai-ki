@@ -139,13 +139,26 @@ def ordner_bytes(p: Path) -> int:
         return 0
 
 
+def tempo_text(neu: int, erwartet: int, sekunden: float) -> str:
+    """„ · 0,3 MB/s · noch ca. 4 h“ — erst nach 15 s und 10 MB, damit die Schätzung nicht springt (Peter 02.12.: die Leitung lieferte
+    0,27 MB/s, die Anzeige stand bei „0,0 GB“ und niemand wusste, ob es lädt)."""
+    if sekunden < 15 or neu < 10_000_000:
+        return ""
+    rate = neu / sekunden
+    t = f" · {rate / 1e6:.1f} MB/s".replace(".", ",")
+    if erwartet > neu:
+        rest = (erwartet - neu) / rate
+        t += " · noch ca. " + (f"{max(1, round(rest / 60))} min" if rest < 5400 else f"{round(rest / 3600)} h")
+    return t
+
+
 def ladestand(neu: int, erwartet: int, laedt: bool, sekunden: float) -> tuple[str, int]:
     """Text + Prozent für die Anzeige. `neu` = seit dem Start hinzugekommene Bytes im Modell-Ordner (dort liegen auch
     andere, schon geladene Modelle — die zählen nicht), `laedt` = die Größe ändert sich noch, `sekunden` seit dem Start."""
     gb = lambda b: f"{b / 1e9:.1f}".replace(".", ",")
     pz = max(0, min(99, int(neu * 100 / erwartet))) if erwartet else 0
     if laedt:
-        return f"Download {gb(neu)} von ca. {gb(erwartet)} GB ({pz} %)", pz
+        return f"Download {gb(neu)} von ca. {gb(erwartet)} GB ({pz} %){tempo_text(neu, erwartet, sekunden)}", pz
     if neu == 0 and sekunden < 20:
         return "Modell wird vorbereitet …", 0
     return "Modell wird in den Arbeitsspeicher geladen …", 99

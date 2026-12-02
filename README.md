@@ -30,6 +30,14 @@ ab 0.1.22 auch von **E-Mail-Postfächern** (iCloud, web.de, Outlook.com/Live, an
 Quelle liegt im KAI-Repo unter `edge/kai-ki/` und wird hierher gespiegelt. Release: Version in `kai_ki/__init__.py`
 anheben, Tag `vX.Y.Z` pushen → GitHub baut die App (macOS arm64) und legt das Release an.
 
+## Laden mit Tempo und Restzeit (0.1.28)
+
+Peter 2026-12-02: „lädt seit 2 Minuten, aber kein Fortschritt“ — es lud, aber die Leitung lieferte nur 0,27 MB/s (Gegentest mit curl).
+Jetzt zeigt der Stand „Download 0,4 von ca. 4,5 GB (8 %) · 0,3 MB/s · noch ca. 4 h“ (`engine.tempo_text`, ab 15 s und 10 MB), meldet
+nach 3 Minuten ohne neue Bytes „seit … min kein Fortschritt“ und schreibt den Download in ein Protokoll (`sprecher-qwen/laden.log`,
+`hoerer/laden.log`; vorher in eine ungelesene Leitung). Über der Modell-Liste steht „Dieser Mac: 16 GB Arbeitsspeicher“ (warum die
+Mac-mini-Modelle kein „Laden“ haben). „ca. 4,5 GB“ statt „ca, 4,5 GB“.
+
 ## Neue Ordnung: Chat · Aktivität · Einstellungen (ab 0.1.27)
 
 Peter 2026-12-02 („die App wirkt langsam durcheinander“), gebaut nach dem Klick-Dummy https://claude.ai/artifact/7TKBuHUbg7i4PK97y6vAEA.

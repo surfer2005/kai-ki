@@ -48,7 +48,12 @@ def test_llama_ausgabe_vorabversion_und_tar(tmp_path):
 
 def test_ladestand_text():
     from kai_ki.engine import ladestand
-    assert ladestand(2_300_000_000, 5_800_000_000, True, 60) == ("Download 2,3 von ca. 5,8 GB (39 %)", 39)
+    assert ladestand(2_300_000_000, 5_800_000_000, True, 10) == ("Download 2,3 von ca. 5,8 GB (39 %)", 39)
+    # Tempo und Restzeit (02.12.: Leitung mit 0,27 MB/s — 4,5 GB brauchen Stunden)
+    assert ladestand(2_300_000_000, 5_800_000_000, True, 60)[0] == "Download 2,3 von ca. 5,8 GB (39 %) · 38,3 MB/s · noch ca. 2 min"
+    from kai_ki.engine import tempo_text
+    assert tempo_text(54_000_000, 4_500_000_000, 200) == " · 0,3 MB/s · noch ca. 5 h"     # 4.446 MB / 0,27 MB/s = 4,6 h
+    assert tempo_text(5_000_000, 4_500_000_000, 200) == ""
     assert ladestand(5_900_000_000, 5_800_000_000, False, 600) == ("Modell wird in den Arbeitsspeicher geladen …", 99)
     assert ladestand(0, 5_800_000_000, False, 5)[0] == "Modell wird vorbereitet …"
     assert ladestand(0, 5_800_000_000, False, 60)[0].startswith("Modell wird in den Arbeitsspeicher")   # schon geladen
