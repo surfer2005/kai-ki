@@ -85,7 +85,13 @@ class ModellListe(QWidget):
             wer_liste = self.benutzt_von(e["id"])
             wer = QLabel(",\n".join(wer_liste) or "—"); ton(wer, "leise")
             if laedt:
-                aktion = QLabel(laedt.get("text") or ""); ton(aktion, "leise"); aktion.setWordWrap(True)
+                # Stand + „Anhalten“ (0.1.29, Peter: „sonst kommen wir da nicht raus“)
+                aktion = QWidget(); al = QVBoxLayout(aktion); al.setContentsMargins(0, 0, 0, 0); al.setSpacing(2)
+                st = QLabel(laedt.get("text") or ""); ton(st, "leise"); st.setWordWrap(True); st.setMaximumWidth(260)
+                st.setAlignment(Qt.AlignRight)
+                halt = QPushButton("Anhalten"); halt.setToolTip("Laden anhalten — Geladenes bleibt, „Laden“ setzt später dort fort.")
+                halt.clicked.connect(lambda _=False, mid=e["id"]: self.lader.abbrechen(mid))
+                al.addWidget(st); al.addWidget(halt, 0, Qt.AlignRight); self.knoepfe[e["id"]] = halt
             elif not modelle.passt(e, self.ram):
                 aktion = QLabel(f"braucht ab {e['ram']} GB\nArbeitsspeicher"); ton(aktion, "leise"); aktion.setAlignment(Qt.AlignRight)
             elif not da:

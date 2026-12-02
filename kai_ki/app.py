@@ -20,7 +20,7 @@ from .einstellungen import MODELLE, VORGABE_MODELL, bezeichnung, laden, modelle_
 from .engine import PID_CHAT, PORT_CHAT, Engine, ram_gb
 from .kai import Kai, KaiFehler, adresse_ordnen
 from . import modelle
-from .lader import Lader
+from .lader import ABGEBROCHEN, Lader
 from .modellliste import ModellListe
 from .sprecher_wahl import (SPRECHER_MODELLE, STIMMEN, VORGABE_SPRECHER, VORGABE_STIMME, SprecherWahl,
                            braucht, chat_stimme, chat_stimme_vorgabe)
@@ -444,8 +444,11 @@ class Fenster(QMainWindow):
             if not fehler:
                 QTimer.singleShot(0, self.starten)
             else:
-                self.status_setzen("", "fehler")
-        self.meldung(f"{name}: Laden fehlgeschlagen — {fehler}" if fehler else f"{name} liegt jetzt auf dem Mac — im Chat und beim KAI-Dienst wählbar.")
+                self.status_setzen("", "aus" if fehler == ABGEBROCHEN else "fehler")
+        if fehler == ABGEBROCHEN:
+            self.meldung(f"{name}: Laden angehalten — „Laden“ setzt später an derselben Stelle fort.")
+        else:
+            self.meldung(f"{name}: Laden fehlgeschlagen — {fehler}" if fehler else f"{name} liegt jetzt auf dem Mac — im Chat und beim KAI-Dienst wählbar.")
         self.auswahlen_fuellen()
 
     def benutzt_von(self, mid: str) -> list[str]:

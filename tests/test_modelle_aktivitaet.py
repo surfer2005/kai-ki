@@ -159,6 +159,38 @@ def test_lader_reihe_und_fehler(ordner):
     assert geladen == ["qwen-klon"] and fertig == [("qwen-klon", ""), ("kaputt", "Netz weg")] and not lader.stand
 
 
+
+@fenster_nur
+def test_lader_anhalten(ordner):
+    """Knopf „Anhalten“ (0.1.29): ein wartendes Modell fällt aus der Reihe, ein laufendes bekommt das Halt-Zeichen und meldet
+    „abgebrochen“ statt eines Fehlers; danach lädt der Lader das nächste Modell weiter."""
+    app = _app()
+    from kai_ki.lader import ABGEBROCHEN, Lader
+    import threading
+    gestartet, geladen = threading.Event(), []
+
+    def laden(mid, fortschritt, halt):
+        if mid == "qwen-klon":
+            gestartet.set()
+            while not halt.is_set():                 # wie _snapshot: prüft das Halt-Zeichen, bricht dann ab
+                time.sleep(0.01)
+            raise RuntimeError("abgebrochen")
+        geladen.append(mid)
+    lader = Lader(laden); fertig = []
+    lader.fertig.connect(lambda m, f: fertig.append((m, f)))
+    lader.anstellen("qwen-klon"); lader.anstellen("qwen-entwurf"); lader.anstellen("whisper")
+    assert gestartet.wait(5)
+    lader.abbrechen("qwen-entwurf")                   # wartet noch → sofort aus der Reihe
+    assert ("qwen-entwurf", ABGEBROCHEN) in fertig and "qwen-entwurf" not in lader.stand and "qwen-entwurf" not in lader.reihe
+    lader.abbrechen("qwen-klon")                      # läuft → Halt-Zeichen
+    ende = time.time() + 5
+    while len(fertig) < 3 and time.time() < ende:
+        app.processEvents(); time.sleep(0.02)
+    assert fertig == [("qwen-entwurf", ABGEBROCHEN), ("qwen-klon", ABGEBROCHEN), ("whisper", "")]
+    assert geladen == ["whisper"] and not lader.stand and not lader._halt
+    lader.abbrechen("gibt-es-nicht")                  # unbekannt: nichts passiert
+    assert fertig[-1] == ("whisper", "")
+
 @fenster_nur
 def test_einstellungen_modelle_und_chat_modell(ordner, monkeypatch):
     """Modell-Liste: Mac-mini-Modelle auf 16 GB nicht ladbar, Laden stellt an, Entfernen nur ohne Benutzer; Chat bietet auf 16 GB nur
@@ -181,6 +213,17 @@ def test_einstellungen_modelle_und_chat_modell(ordner, monkeypatch):
         angestellt = []
         monkeypatch.setattr(f.lader, "anstellen", angestellt.append)
         ml.knoepfe["llm:qwen3vl-8b"].click(); assert angestellt == ["llm:qwen3vl-8b"]
+        # lädt gerade → Stand + „Anhalten“ statt „Laden“ (0.1.29)
+        angehalten = []
+        monkeypatch.setattr(f.lader, "abbrechen", angehalten.append)
+        f.lader.stand["llm:qwen3vl-8b"] = {"text": "Download 0,4 von ca. 6,1 GB (6 %) · 0,3 MB/s · noch ca. 5 h", "prozent": 6,
+                                           "seit": time.time(), "wartet": False}
+        ml.zeichnen()
+        assert ml.zeilen["llm:qwen3vl-8b"]["stand"].text() == "lädt … 6 %"
+        assert ml.knoepfe["llm:qwen3vl-8b"].text() == "Anhalten"
+        ml.knoepfe["llm:qwen3vl-8b"].click(); assert angehalten == ["llm:qwen3vl-8b"]
+        f.lader.stand.pop("llm:qwen3vl-8b"); ml.zeichnen()
+        assert ml.knoepfe["llm:qwen3vl-8b"].text() == "Laden"
         # Chat: auf 16 GB nur „Wie KAI-Dienst“ (35B-A3B gesperrt), dann „Weitere Modelle laden …“
         c = f.chat
         eintraege = [(c.modell_wahl.itemText(i), c.modell_wahl.model().item(i).isEnabled()) for i in range(c.modell_wahl.count())]

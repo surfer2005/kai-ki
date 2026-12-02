@@ -30,6 +30,14 @@ ab 0.1.22 auch von **E-Mail-Postfächern** (iCloud, web.de, Outlook.com/Live, an
 Quelle liegt im KAI-Repo unter `edge/kai-ki/` und wird hierher gespiegelt. Release: Version in `kai_ki/__init__.py`
 anheben, Tag `vX.Y.Z` pushen → GitHub baut die App (macOS arm64) und legt das Release an.
 
+## Laden anhalten (0.1.29)
+
+Peter 2026-12-02: „wir sollten zusätzlich noch ein Anhalten machen, weil dann ist ja der ganze Rechner blockiert und wir kommen da
+nicht raus“. Jede Zeile, die lädt oder wartet, hat in Einstellungen → Modelle den Knopf „Anhalten“ (`Lader.abbrechen`): wartend fällt
+das Modell aus der Reihe, laufend bekommt der Download das Halt-Zeichen (llama.cpp bzw. huggingface_hub werden beendet). Geladenes
+bleibt liegen, ein späteres „Laden“ setzt dort fort; die Aktivität meldet „Laden angehalten“, nicht „fehlgeschlagen“. Chatterbox lädt
+beim ersten Start selbst und hält erst danach an.
+
 ## Laden mit Tempo und Restzeit (0.1.28)
 
 Peter 2026-12-02: „lädt seit 2 Minuten, aber kein Fortschritt“ — es lud, aber die Leitung lieferte nur 0,27 MB/s (Gegentest mit curl).
