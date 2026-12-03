@@ -30,6 +30,14 @@ ab 0.1.22 auch von **E-Mail-Postfächern** (iCloud, web.de, Outlook.com/Live, an
 Quelle liegt im KAI-Repo unter `edge/kai-ki/` und wird hierher gespiegelt. Release: Version in `kai_ki/__init__.py`
 anheben, Tag `vX.Y.Z` pushen → GitHub baut die App (macOS arm64) und legt das Release an.
 
+## Token-Anzeige ohne leere Tabellen (0.1.32)
+
+Peter 2026-12-03: „Hier scheint etwas noch nicht genau zu passen mit der Token-Anzeige“ — 227 Aufträge heute, 0 Tokens, darunter leere
+Tabellen. Die Zahlen stimmten: es waren nur Sprechen und Hören (die rechnen ohne Tokens), der letzte Chat lag vor dem gespeicherten
+Verlauf. Es sah aber nach einem Fehler aus. Jetzt tragen die beiden Token-Kacheln „nur Chat und Lesen“, und ohne Aufträge mit Tokens
+zeigt der Reiter „Tokens“ nur den Hinweis (Tokens entstehen nur beim Chat und beim Lesen von Lieferscheinen) und die Erklärung, keine
+leeren Tabellen. Prüfung: `tests/test_modelle_aktivitaet.py` (Fenster-Test, mit `KAI_KI_FENSTER=1` auch unter Linux).
+
 ## Zustand des Macs in der Aktivität (0.1.31)
 
 Peter 2026-12-02: „gut, dass man ein Gespür bekommt und weiß, ob alles läuft … bau 1–6 noch mit ein“. Neu auf der Seite Aktivität

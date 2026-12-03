@@ -390,6 +390,13 @@ def test_einstellungen_modelle_und_chat_modell(ordner, monkeypatch):
         c.modell_wahl.setCurrentIndex(i); c.modell_wahl.activated.emit(i)
         assert f.cfg["chat_modell"] == "qwen35-35b-a3b" and f.chat_modell_key() == "qwen35-35b-a3b"
         e = f.chat_engine(); assert e.modell_key == "qwen35-35b-a3b" and e.port == app_modul.PORT_CHAT
+        # 0.1.32: ohne Aufträge mit Tokens keine leeren Tabellen, nur Hinweis + Erklärung; Kacheln sagen „nur Chat und Lesen“
+        leer = f.aktivitaet
+        leer.tabelle_fuellen()
+        assert leer.gesamt.text().startswith("Noch keine Aufträge mit Tokens gespeichert. Tokens entstehen nur beim Chat")
+        assert leer.je_tag.isHidden() and leer.je_art.isHidden()          # ausdrücklich ausgeblendet (Reiter selbst ist hier nicht offen)
+        kachel = leer.kennzahlen["tokens_ein"].parent().findChildren(type(leer.gesamt))
+        assert any("nur Chat und Lesen" in k.text() for k in kachel)
         # Chat-Antwort → Aktivität mit Tokens
         class Eng:
             modell_key = "qwen35-9b"; modell_name = "Qwen3.5 9B"
@@ -413,6 +420,7 @@ def test_einstellungen_modelle_und_chat_modell(ordner, monkeypatch):
         akt = f.aktivitaet
         assert [akt.reiter.tabText(i) for i in range(akt.reiter.count())] == ["Erledigt", "Tokens", "Meldungen"]
         assert akt.je_tag.item(0, 0).text() == "heute" and akt.je_tag.item(0, 2).text() == "1.200"
+        assert not akt.je_tag.isHidden() and not akt.je_art.isHidden()          # mit Tokens wieder da (0.1.32)
         f.protokoll.begonnen("Test:77", "Test", "chat", "Wie viele Meldungen?")
         f.protokoll.zaehlen("Test:77", {"ein": 3412, "gelesen": 1024, "aus": 0, "je_s": 0})
         akt.auffrischen()

@@ -4,7 +4,10 @@ und Tokens (bleiben nach einem Neustart), darunter die Meldungen der App.
 die Summe ist auch nicht da“): „Läuft gerade“ zählt die Tokens live mit, Reiter Erledigt · Tokens · Meldungen; „Tokens“ zeigt die
 Summen je Tag und je Art; die Kacheln oben zeigen auch den gesprochenen Ton (Sprechen rechnet ohne Tokens).
 0.1.31 (Peter 02.12.: „bau 1–6 noch mit ein“): Füllstand der Frage als Balken, Kästen Arbeitsspeicher (mit den geladenen Modellen),
-Strom und Wärme, Verbindung zu KAI (letzter Kontakt, wartende Aufträge); Tempo gelb, wenn deutlich langsamer als üblich."""
+Strom und Wärme, Verbindung zu KAI (letzter Kontakt, wartende Aufträge); Tempo gelb, wenn deutlich langsamer als üblich.
+0.1.32 (Peter 03.12.: „Hier scheint etwas noch nicht genau zu passen mit der Token-Anzeige“ — 227 Aufträge, 0 Tokens, leere Tabellen):
+die Zahl stimmte (nur Sprechen und Hören, die rechnen ohne Tokens), sah aber nach Fehler aus. Die Kacheln sagen jetzt „nur Chat und
+Lesen“, und ohne Aufträge mit Tokens stehen statt leerer Tabellen nur der Hinweis und die Erklärung."""
 import html
 import time
 
@@ -22,7 +25,8 @@ from .rechner import DRUCK_TEXT, WAERME_TEXT, gb, seit_text
 SPALTEN = ["Wann", "Von", "Art", "Dauer", "Tokens hinein", "Tokens heraus", "Tokens/s", "    Ergebnis"]
 TAG_SPALTEN = ["Tag", "Aufträge", "Tokens hinein", "Tokens heraus", "Ø hinein", "Ø heraus", "Rechenzeit", "Tokens/s"]
 ART_SPALTEN = ["Art", "Von", "Aufträge", "Ø hinein", "Ø heraus", "Größte Frage", "Ø Dauer", "Tokens/s"]
-KACHELN = (("anzahl", "Aufträge heute"), ("tokens_ein", "Tokens hinein (Frage + Daten)"), ("tokens_aus", "Tokens heraus (Antwort)"),
+KACHELN = (("anzahl", "Aufträge heute"), ("tokens_ein", "Tokens hinein (Frage + Daten)\nnur Chat und Lesen"),
+           ("tokens_aus", "Tokens heraus (Antwort)\nnur Chat und Lesen"),
            ("sekunden", "Rechenzeit heute"), ("ton_s", "Ton gesprochen heute"))
 
 
@@ -122,10 +126,12 @@ class AktivitaetFenster(QWidget):
         self.je_tag = tabelle_bauen(TAG_SPALTEN, 120, 0); v3.addWidget(self.je_tag, 3)
         k2 = QLabel("Je Art und Herkunft"); k2.setObjectName("gruppenkopf"); v3.addWidget(k2)
         self.je_art = tabelle_bauen(ART_SPALTEN, 110, 0); v3.addWidget(self.je_art, 2)
+        self._token_tabellen = (k1, self.je_tag, k2, self.je_art)   # ohne Aufträge mit Tokens ausgeblendet (0.1.32)
         erkl = QLabel(f"Hinein = Frage, mitgegebene KAI-Daten und Bilder; heraus = Antwort. Ein Token ist ungefähr ein Dreiviertel-Wort. "
                       f"Je Frage passen hinein und heraus zusammen höchstens {zahl(KONTEXT)} Tokens. Tokens/s = wie schnell das Modell "
                       f"die Antwort schreibt; das Lesen der Frage kommt davor.")
         erkl.setWordWrap(True); ton(erkl, "leise"); v3.addWidget(erkl)
+        v3.addStretch(0); self._token_v3 = v3                    # Platzhalter: hält Hinweis und Erklärung oben, wenn die Tabellen fehlen
         self.reiter.addTab(s2, "Tokens")
         # Meldungen
         s3 = QWidget(); v4 = QVBoxLayout(s3); v4.setContentsMargins(0, 8, 0, 0)
@@ -274,7 +280,12 @@ class AktivitaetFenster(QWidget):
         u = token_uebersicht(self.protokoll.erledigt)
         g = u["gesamt"]
         self.gesamt.setText(f"Gespeichert: {zahl(g['anzahl'])} Aufträge mit Tokens · {zahl(g['ein'])} hinein · {zahl(g['aus'])} heraus · "
-                            f"Rechenzeit {dauer_text(g['sekunden'])}" if g["anzahl"] else "Noch keine Aufträge mit Tokens gespeichert.")
+                            f"Rechenzeit {dauer_text(g['sekunden'])}" if g["anzahl"] else
+                            "Noch keine Aufträge mit Tokens gespeichert. Tokens entstehen nur beim Chat und beim Lesen von Lieferscheinen; "
+                            "Sprechen und Hören rechnen ohne Tokens.")
+        for w in self._token_tabellen:
+            w.setVisible(bool(g["anzahl"]))
+        self._token_v3.setStretch(self._token_v3.count() - 1, 0 if g["anzahl"] else 1)
         zeilen_setzen(self.je_tag, [[tag_text(t["tag"]), zahl(t["anzahl"]), zahl(t["ein"]), zahl(t["aus"]), zahl(t["ein_schnitt"]),
                                      zahl(t["aus_schnitt"]), dauer_text(t["sekunden"]), tempo_text(t["je_s"])] for t in u["je_tag"]],
                       {1, 2, 3, 4, 5, 6, 7})
