@@ -14,7 +14,7 @@ import time
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QAbstractItemView, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QListWidget,
-                               QProgressBar, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
+                               QProgressBar, QSizePolicy, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
 
 from . import modelle
 from .aktivitaet import (ART_NAME, KONTEXT, dauer_text, langsam, live_text, tag_text, tempo_markierungen, token_uebersicht,
@@ -25,6 +25,7 @@ from .rechner import DRUCK_TEXT, WAERME_TEXT, gb, seit_text
 SPALTEN = ["Wann", "Von", "Art", "Dauer", "Tokens hinein", "Tokens heraus", "Tokens/s", "    Ergebnis"]
 TAG_SPALTEN = ["Tag", "Aufträge", "Tokens hinein", "Tokens heraus", "Ø hinein", "Ø heraus", "Rechenzeit", "Tokens/s"]
 ART_SPALTEN = ["Art", "Von", "Aufträge", "Ø hinein", "Ø heraus", "Größte Frage", "Ø Dauer", "Tokens/s"]
+REITER_HOEHE = 340   # Erledigt: Tabelle mind. 220 px + Hinweis; Meldungen: Liste mind. 160 px — beide passen hinein
 KACHELN = (("anzahl", "Aufträge heute"), ("tokens_ein", "Tokens hinein (Frage + Daten)\nnur Chat und Lesen"),
            ("tokens_aus", "Tokens heraus (Antwort)\nnur Chat und Lesen"),
            ("sekunden", "Rechenzeit heute"), ("ton_s", "Ton gesprochen heute"))
@@ -137,6 +138,12 @@ class AktivitaetFenster(QWidget):
         s3 = QWidget(); v4 = QVBoxLayout(s3); v4.setContentsMargins(0, 8, 0, 0)
         self.meldungen = QListWidget(); self.meldungen.setMinimumHeight(160); v4.addWidget(self.meldungen)
         self.reiter.addTab(s3, "Meldungen")
+        # Alle Reiter gleich hoch (Peter 2026-12-03: „wenn … zwischen Token und Meldungen hin und her gewechselt wird, dann wird das
+        # Bild kleiner und größer“): sonst richtet sich die Höhe nach dem gerade sichtbaren Reiter, und die scrollende Seite springt
+        # bei jedem Wechsel (Meldungen war 32 px höher). Die Reiter füllen den Platz, den die Seite ihnen gibt, mindestens REITER_HOEHE.
+        for s in (s1, s2, s3):
+            s.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Ignored)
+        self.reiter.setMinimumHeight(REITER_HOEHE)
         lay.addWidget(self.reiter, 1)
 
         self._anzahl = -1

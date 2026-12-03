@@ -421,6 +421,11 @@ def test_einstellungen_modelle_und_chat_modell(ordner, monkeypatch):
         assert [akt.reiter.tabText(i) for i in range(akt.reiter.count())] == ["Erledigt", "Tokens", "Meldungen"]
         assert akt.je_tag.item(0, 0).text() == "heute" and akt.je_tag.item(0, 2).text() == "1.200"
         assert not akt.je_tag.isHidden() and not akt.je_art.isHidden()          # mit Tokens wieder da (0.1.32)
+        # Reiterwechsel ändert die Höhe der Seite nicht (Peter 03.12.: „die App wird größer und kleiner“)
+        hoehen = set()
+        for i in range(akt.reiter.count()):
+            akt.reiter.setCurrentIndex(i); app.processEvents(); hoehen.add(akt.sizeHint().height())
+        assert len(hoehen) == 1, hoehen
         f.protokoll.begonnen("Test:77", "Test", "chat", "Wie viele Meldungen?")
         f.protokoll.zaehlen("Test:77", {"ein": 3412, "gelesen": 1024, "aus": 0, "je_s": 0})
         akt.auffrischen()

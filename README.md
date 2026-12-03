@@ -30,6 +30,12 @@ ab 0.1.22 auch von **E-Mail-Postfächern** (iCloud, web.de, Outlook.com/Live, an
 Quelle liegt im KAI-Repo unter `edge/kai-ki/` und wird hierher gespiegelt. Release: Version in `kai_ki/__init__.py`
 anheben, Tag `vX.Y.Z` pushen → GitHub baut die App (macOS arm64) und legt das Release an.
 
+## Aktivität springt nicht mehr beim Reiterwechsel (0.1.33)
+
+Peter 2026-12-03: „Wenn bei der App zwischen Token und Meldungen hin und her gewechselt wird, dann wird das Bild kleiner und größer.“
+Die Höhe der Seite richtete sich nach dem gerade sichtbaren Reiter (Meldungen 32 px höher); sobald die Seite scrollt, sprang sie bei jedem
+Wechsel. Jetzt sind alle drei Reiter gleich hoch (mindestens 340 px, sonst der Platz der Seite). Prüfung im Fenster-Test.
+
 ## Token-Anzeige ohne leere Tabellen (0.1.32)
 
 Peter 2026-12-03: „Hier scheint etwas noch nicht genau zu passen mit der Token-Anzeige“ — 227 Aufträge heute, 0 Tokens, darunter leere
