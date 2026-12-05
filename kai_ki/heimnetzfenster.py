@@ -372,7 +372,12 @@ class HeimnetzGruppe(QGroupBox):
         QTimer.singleShot(0, self, self._raster_neu)          # mit Bezug auf die Gruppe: entfällt, wenn sie vorher gelöscht wird
 
     def _raster_neu(self) -> None:
-        self.zugaenge_lay.invalidate(); self.raster.invalidate(); self.updateGeometry()
+        # erst die Zugänge (setzt die Mindestgröße der Box), dann die Gruppe — beide sofort, nicht erst beim nächsten Layout-Durchlauf
+        for w in self.findChildren(QWidget):
+            w.ensurePolished()
+        self.zugaenge_lay.invalidate(); self.zugaenge_lay.activate()
+        self.raster.invalidate(); self.raster.activate()
+        self.updateGeometry()
 
     # ---------- Aktionen ----------
     def an_umschalten(self, an: bool) -> None:
