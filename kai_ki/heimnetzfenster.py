@@ -375,7 +375,9 @@ class HeimnetzGruppe(QGroupBox):
         # erst die Zugänge (setzt die Mindestgröße der Box), dann die Gruppe — beide sofort, nicht erst beim nächsten Layout-Durchlauf
         for w in self.findChildren(QWidget):
             w.ensurePolished()
-        self.zugaenge_lay.invalidate(); self.zugaenge_lay.activate()
+        # updateGeometry() an der BOX: erst das löscht die zwischengespeicherte Größe, mit der das Raster der Gruppe die Box führt
+        # (auf dem Mac blieb sie bei 50 statt 66 Pixel stehen — invalidate() allein erreicht diesen Zwischenspeicher nicht)
+        self.zugaenge_lay.invalidate(); self.zugaenge_box.updateGeometry()
         self.raster.invalidate(); self.raster.activate()
         self.updateGeometry()
 
