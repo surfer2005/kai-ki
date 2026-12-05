@@ -802,6 +802,8 @@ def status_auffrischen(e: dict) -> dict:
 
 
 def eintrag_aus_antwort(datei: dict, antwort: dict) -> dict:
+    """Ab 0.1.34 (Festlegung Peter 05.12.2026, Klick-Dummy „Aufräumen“): schlägt die KI einen neuen Namen vor, ist „neuer Name“
+    vorgewählt (vorher immer aus). Unklare Einträge bekommen nie ein Häkchen."""
     stamm, _endung = _stamm_endung(_name_von(datei["pfad"]))
     e = {**datei, "ordner": antwort.get("ordner") or "", "name": "", "verschieben": False, "umbenennen": False,
          "grund": antwort.get("grund", "")}
@@ -813,6 +815,7 @@ def eintrag_aus_antwort(datei: dict, antwort: dict) -> dict:
     else:
         e["status"] = "vorschlag"
         e["verschieben"] = True
+        e["umbenennen"] = bool(e["name"])
     return status_auffrischen(e)
 
 
@@ -942,7 +945,7 @@ class Vorschlagslauf:
                      "grund": f"KI: {str(ex)[:150]}"}
                 alle.append(e); self.eintrag(e)
                 if folge >= 3:
-                    fehler = "Die KI antwortet nicht mehr (dreimal hintereinander). Läuft das Modell noch? Im Reiter „Gerät“ prüfen."
+                    fehler = "Die KI antwortet nicht mehr (dreimal hintereinander). Läuft das Modell noch? Einstellungen → KAI-Dienst prüfen."
                     break
                 continue
             e = eintrag_aus_antwort(d, antwort)
@@ -950,7 +953,7 @@ class Vorschlagslauf:
                 e["ordner"] = ordner_angleichen(e["ordner"], vmap)
                 sperre = kein_ziel_grund(e["ordner"], gesperrt)
                 if sperre:
-                    e.update(status="unklar", verschieben=False, grund=f"KI schlug „{e['ordner']}“ vor: {sperre}")
+                    e.update(status="unklar", verschieben=False, umbenennen=False, grund=f"KI schlug „{e['ordner']}“ vor: {sperre}")
                     e["ordner"] = ""
                 status_auffrischen(e)
             e["text"] = text[:300]
@@ -960,6 +963,207 @@ class Vorschlagslauf:
         self.stand(len(alle), n, "fertig")
         return {"eintraege": alle, "abgebrochen": self.halt.is_set(), "zu_viele": zu_viele, "gesamt": n, "fehler": fehler,
                 "meldungen": sorted(set(meldungen)), "vorhanden": baum["vorhanden"], "ablage_unvollstaendig": baum["unvollstaendig"]}
+
+
+# ---------------------------------------------------------------- Vorschlag prüfen (ab 0.1.34: Kacheln, Gruppen nach Ziel)
+# Klick-Dummy „Aufräumen“ (Peter 05.12.2026): oben Kacheln mit Zahl, die zugleich filtern; der Vorschlag nach Zielordner gruppiert,
+# „Nicht zugeordnet“ oben, „Doppelt“ unten. Je Zeile ein Häkchen „ausführen“ — aus heißt: mit dieser Datei/Mail passiert nichts.
+
+KACHELN_DATEI = {"alle": "Dateien", "einsortieren": "einsortieren", "namen": "neue Namen", "doppelt": "doppelt", "unklar": "unklar"}
+KACHELN_MAIL = {"alle": "Mails", "einsortieren": "einsortieren", "neue_ordner": "neue Ordner", "doppelt": "doppelt", "unklar": "unklar"}
+ALT_FILTER = {"alle": "alle", "doppelt": "doppelt", "unklar": "unklar", "neu": "alle", "bleibt": "alle"}   # gemerkter Filter vor 0.1.34
+
+
+def _ist_neu(e: dict, vm) -> bool:
+    return bool(e.get("ordner")) and e.get("status") not in ("unklar", "fehler", "doppelt") and vm is not None \
+        and e["ordner"].casefold() not in vm
+
+
+def kachel_passt(e: dict, kachel: str, vorhanden=None) -> bool:
+    """Gehört der Eintrag zur Kachel? einsortieren = wird in einen Ordner gelegt (KI oder du), namen = die KI schlägt einen neuen
+    Namen vor, neue_ordner = das Ziel gibt es noch nicht, unklar = ohne Ordner (auch Fehler der KI)."""
+    st = e.get("status")
+    if kachel == "einsortieren":
+        return st in ("vorschlag", "hand") and bool(e.get("ordner") or "uid" not in e)
+    if kachel == "namen":
+        return bool(e.get("name")) and not e.get("name_ungueltig")
+    if kachel == "neue_ordner":
+        return _ist_neu(e, {v.casefold() for v in vorhanden} if vorhanden is not None else None)
+    if kachel == "doppelt":
+        return st == "doppelt"
+    if kachel == "unklar":
+        return st in ("unklar", "fehler")
+    return True
+
+
+def kacheln_zaehlen(eintraege: list, vorhanden=None) -> dict:
+    """Zahl je Kachel. „neue_ordner“ zählt die Ordner (nicht die Mails darin) — sie stehen als eigene Gruppen da."""
+    vm = {v.casefold() for v in vorhanden} if vorhanden is not None else None
+    z = {k: sum(1 for e in eintraege if kachel_passt(e, k, vorhanden)) for k in ("alle", "einsortieren", "namen", "doppelt", "unklar")}
+    z["neue_ordner"] = len({e["ordner"].casefold() for e in eintraege if _ist_neu(e, vm)})
+    return z
+
+
+def zeile_aktiv(e: dict) -> bool:
+    """Häkchen „ausführen“: wird verschoben oder bekommt einen neuen Namen."""
+    return bool(e.get("verschieben")) or (bool(e.get("umbenennen")) and bool(e.get("name")) and not e.get("name_ungueltig"))
+
+
+def zeile_waehlbar(e: dict) -> bool:
+    """Darf „ausführen“ angehakt werden? Unklare erst mit Zielordner; „liegt schon richtig“ nur mit neuem Namen."""
+    if e.get("status") == "bleibt":
+        return kann_setzen(e, "umbenennen")
+    return kann_setzen(e, "verschieben")
+
+
+def zeile_setzen(e: dict, an: bool) -> None:
+    """„ausführen“ an/aus. Aus = weder verschieben noch umbenennen (sonst würde eine abgewählte Datei an Ort und Stelle
+    umbenannt). An = verschieben, wo es geht, und den vorgeschlagenen Namen übernehmen."""
+    if not an:
+        e["verschieben"] = False
+        e["umbenennen"] = False
+        return
+    if not zeile_waehlbar(e):
+        return
+    if e.get("status") != "bleibt":
+        e["verschieben"] = True
+    e["umbenennen"] = kann_setzen(e, "umbenennen")
+
+
+def auswahl_zaehlen(eintraege: list) -> dict:
+    """Für die Leiste unten: {gewaehlt, gesamt, namen} — „12 von 14 ausgewählt · 10 bekommen einen neuen Namen“."""
+    aktiv = [e for e in eintraege if zeile_aktiv(e)]
+    return {"gewaehlt": len(aktiv), "gesamt": len(eintraege),
+            "namen": sum(1 for e in aktiv if e.get("umbenennen") and e.get("name") and not e.get("name_ungueltig"))}
+
+
+def gruppen_bilden(eintraege: list, vorhanden=None, kachel: str = "alle") -> list[dict]:
+    """Der Vorschlag nach Zielordner: [{schluessel, titel, art (unklar|doppelt|ziel), neu, indizes}] — „Nicht zugeordnet“ zuerst,
+    dann die Ziele in der Reihenfolge, in der sie zuerst vorkommen, „Doppelt“ zuletzt. Nur Einträge der gewählten Kachel."""
+    vm = {v.casefold() for v in vorhanden} if vorhanden is not None else None
+    gruppen: dict = {}
+    for i, e in enumerate(eintraege):
+        if not kachel_passt(e, kachel, vorhanden):
+            continue
+        st = e.get("status")
+        if st in ("unklar", "fehler"):
+            k, art = "\x00unklar", "unklar"
+        elif st == "doppelt":
+            k, art = "\x00doppelt", "doppelt"
+        else:
+            k, art = e.get("ordner") or "", "ziel"
+        g = gruppen.get(k)
+        if g is None:
+            g = gruppen[k] = {"schluessel": k, "titel": k, "art": art, "neu": art == "ziel" and _ist_neu(e, vm), "indizes": []}
+        g["indizes"].append(i)
+    rang = {"unklar": 0, "ziel": 1, "doppelt": 2}
+    return sorted(gruppen.values(), key=lambda g: rang[g["art"]])          # sorted ist stabil: Reihenfolge des Auftretens bleibt
+
+
+def ziele_zur_wahl(eintraege: list, vorhanden, gesperrt=()) -> list[str]:
+    """Ordner für „— Ordner wählen —“ bei unklaren Einträgen: vorhandene Ablage und schon vorgeschlagene neue Ordner, ohne
+    aufzuräumende/ausgeschlossene Ordner und ohne „Doppelt“."""
+    alle = {v.casefold(): v for v in (vorhanden or [])}
+    for e in eintraege:
+        if e.get("ordner") and e.get("status") in ("vorschlag", "hand", "bleibt"):
+            alle.setdefault(e["ordner"].casefold(), e["ordner"])
+    return sorted((o for o in alle.values() if o and not kein_ziel_grund(o, gesperrt)), key=str.casefold)
+
+
+def rolle_fuer(auswahl, pfad: str) -> tuple[str, bool]:
+    """Rolle eines Ordners nach der gemerkten Auswahl: ("auf" | "ablage" | "nie", geerbt). Aufräumen = auswahl.ordner,
+    Nicht anfassen = auswahl.auslassen; ein Unterordner erbt die Rolle des Ordners darüber."""
+    a = auswahl_ordnen(auswahl)
+    for liste, rolle in ((a["ordner"], "auf"), (a["auslassen"], "nie")):
+        g = _in_einem(pfad, liste)
+        if g:
+            return rolle, g != pfad
+    return "ablage", False
+
+
+def lauf_zusammenfassung(lauf: dict) -> dict:
+    """Für Ergebnis und Verlauf, aus dem Protokoll eines Laufs: {anzahl, ziele [(ordner, n)], angelegt, umbenannt}.
+    Dateien: ziele = Ordner, in die gelegt wurde; Postfach: nur wirklich verschobene Mails."""
+    try:
+        p = json.loads(Path(lauf["datei"]).read_text("utf-8"))
+    except (OSError, ValueError, KeyError, TypeError):
+        return {"anzahl": lauf.get("anzahl", 0), "ziele": [], "angelegt": [], "umbenannt": 0}
+    ziele, umbenannt = Counter(), 0
+    if p.get("art") == "postfach":
+        for a in p.get("aktionen") or []:
+            if a.get("status") == "verschoben":
+                ziele[a.get("ziel_anzeige") or ""] += 1
+        angelegt = [o.get("anzeige") for o in p.get("ordner_angelegt") or [] if isinstance(o, dict) and o.get("anzeige")]
+    else:
+        for a in p.get("aktionen") or []:
+            if not a.get("neu"):
+                continue
+            ziele[ordner_von(a["neu"])] += 1
+            umbenannt += _name_von(a["neu"]) != _name_von(a.get("alt") or "")
+        angelegt = [o for o in p.get("ordner_angelegt") or [] if isinstance(o, str)]
+    tiefste = [o for o in angelegt if not any(x != o and _drin(x, o) for x in angelegt)]
+    return {"anzahl": sum(ziele.values()), "ziele": list(ziele.items()), "angelegt": tiefste, "umbenannt": umbenannt,
+            "rueckgaengig_ergebnis": p.get("rueckgaengig_ergebnis") or {}}
+
+
+# ---------------------------------------------------------------- Geschätzte Dauer (ab 0.1.34)
+# Grob: Anzahl × Sekunden je Eintrag — gemessen an den letzten Läufen auf diesem Mac, sonst die Vorgabe.
+TEMPO_VORGABE = {"datei": 5.0, "datei_ohne_inhalt": 1.0, "mail": 5.0}
+
+
+def _tempo_datei(protokoll_ordner) -> Path:
+    return Path(protokoll_ordner) / "tempo.json"
+
+
+def tempo_merken(protokoll_ordner, art: str, sekunden_je: float) -> None:
+    """Sekunden je Eintrag eines fertigen Vorschlags merken (die letzten 5 je Art)."""
+    if not sekunden_je or sekunden_je <= 0 or art not in TEMPO_VORGABE:
+        return
+    try:
+        alle = json.loads(_tempo_datei(protokoll_ordner).read_text("utf-8"))
+        alle = alle if isinstance(alle, dict) else {}
+    except (OSError, ValueError):
+        alle = {}
+    liste = [x for x in alle.get(art) or [] if isinstance(x, (int, float)) and x > 0][-4:] + [round(float(sekunden_je), 2)]
+    alle[art] = liste
+    try:
+        _schreiben(_tempo_datei(protokoll_ordner), alle)
+    except OSError:
+        pass
+
+
+def tempo(protokoll_ordner, art: str) -> float:
+    """Sekunden je Eintrag: Mittel (Median) der letzten Messungen, sonst die Vorgabe."""
+    try:
+        werte = sorted(x for x in (json.loads(_tempo_datei(protokoll_ordner).read_text("utf-8")) or {}).get(art) or []
+                       if isinstance(x, (int, float)) and x > 0)
+    except (OSError, ValueError, AttributeError):
+        werte = []
+    return float(werte[len(werte) // 2]) if werte else TEMPO_VORGABE.get(art, 5.0)
+
+
+def dauer_text(sekunden: float) -> str:
+    """„etwa 1–2 Minuten“ (eine Spanne, weil die KI je Eintrag verschieden lange braucht)."""
+    if sekunden < 45:
+        return "unter einer Minute"
+    m = sekunden / 60
+    if m < 90:
+        lo = max(1, round(m * 0.8))
+        hi = max(lo + 1, int(-(-m * 1.3 // 1)))
+        return f"etwa {lo}–{hi} Minuten"
+    h = m / 60
+    lo = max(1, round(h * 0.8))
+    return f"etwa {lo}–{max(lo + 1, int(-(-h * 1.3 // 1)))} Stunden"
+
+
+def rest_text(sekunden: float) -> str:
+    """Restzeit während des Laufs: „noch etwa 40 s“ / „noch etwa 3 min“ / „noch etwa 1 h 10 min“."""
+    s = max(0, int(sekunden))
+    if s < 60:
+        return f"noch etwa {max(5, round(s / 5) * 5)} s"
+    if s < 3600:
+        return f"noch etwa {round(s / 60)} min"
+    return f"noch etwa {s // 3600} h {round((s % 3600) / 60)} min"
 
 
 def ordner_liste(eintraege: list, vorhanden=None) -> list[tuple[str, int, bool | None]]:

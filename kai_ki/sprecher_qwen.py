@@ -7,7 +7,11 @@ Stimmen:
   Probe — den schreibt einmal der Hörer (Whisper, auf diesem Mac) mit; gemerkt je Probe (Prüfsumme).
 - **ohne Stimmprobe**: eine eingebaute Männer- oder Frauenstimme. Sie entsteht einmal aus einer Beschreibung (Qwen3-TTS
   „VoiceDesign“) als kurzer Referenzsatz und wird danach wie eine Stimmprobe nachgebildet — so klingt sie in jedem Satz gleich.
-Alles bleibt auf diesem Mac."""
+Alles bleibt auf diesem Mac.
+
+Ab 0.1.34 (Peter 2026-12-05) die EINE feste Stimme der App: Männerstimme (eingebaut „maennlich“) für Vorlesen im Chat, im Heimnetz
+und alle Sprechaufträge aus KAI — gesteuert über sprecher_wahl.SprecherWahl (ein Exemplar, Laden beim Start bzw. Freigabe nach 15 Min.)."""
+import atexit
 import hashlib
 import json
 import os
@@ -150,6 +154,7 @@ class QwenSprecher:
         self.proc = None
         self.lock = threading.Lock()
         self.hoerer_holen = hoerer_holen          # () → Hoerer (Whisper) — für die Mitschrift der Stimmprobe
+        atexit.register(self.stoppen)             # auch bei Cmd+Q / Absturz der Oberfläche nicht weiterlaufen lassen
 
     def bereit(self) -> bool:
         return self.proc is not None and self.proc.poll() is None

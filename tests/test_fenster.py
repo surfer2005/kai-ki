@@ -62,44 +62,49 @@ def test_reiter_training_ohne_kopplung(fenster):
 
 
 def test_reiter_aufraeumen_ohne_ordner(fenster):
-    """Reiter „Aufräumen“ (0.1.20/0.1.21): ohne Ordner und ohne Modell ist nur „Startordner wählen“ möglich, nichts ist
-    gestaucht; „Was aufräumen?“, Suche und Schnellfilter sind da."""
+    """Reiter „Aufräumen“ (ab 0.1.34 in Schritten, Klick-Dummy 05.12.2026): ohne Ordner und ohne Modell ist nur „Startordner wählen“
+    möglich, der Grund steht neben „Vorschlag erstellen“, nichts ist gestaucht — auch im kleinen Fenster bleibt die Leiste unten
+    sichtbar (nur der Inhalt des Schritts scrollt)."""
     f, app = fenster
     reiter = f.centralWidget()
     reiter.setCurrentIndex(3); app.processEvents()
     a = f.aufraeumen
     assert a.ordner_knopf.isEnabled() and not a.start_knopf.isEnabled() and not a.ausfuehren_knopf.isEnabled()
-    assert not a.abbruch_knopf.isEnabled() and not a.zurueck_knopf.isEnabled()
-    assert a.auswahl_baum.topLevelItemCount() == 0 and list(a.filter_knoepfe) == ["alle", "doppelt", "unklar", "neu", "bleibt"]
-    for w in (a.ordner_knopf, a.start_knopf, a.ausfuehren_knopf, a.zurueck_knopf, a.max_dateien, a.seiten, a.suche,
-              *a.filter_knoepfe.values()):
+    assert a.o_grund.isVisible() and a.o_grund.text() == "Erst einen Startordner wählen."
+    assert not a.abbruch_knopf.isEnabled() and a.auswahl_baum.topLevelItemCount() == 0 and a.baum_leer.isVisible()
+    assert [c[0].isVisible() for c in a.schritt_leisten["ordner"].chips] == [True, True, True]
+    for w in (a.ordner_knopf, a.start_knopf, a.max_dateien, a.seiten, *a.quelle_knoepfe.values()):
         assert w.height() >= w.minimumSizeHint().height(), w
     f.resize(560, 480); app.processEvents()
-    assert a.tabelle.height() >= 100 and a.auswahl_baum.height() >= 60
+    unten = a.start_knopf.mapTo(a, a.start_knopf.rect().bottomLeft()).y()
+    assert a.start_knopf.isVisible() and unten <= a.height(), (unten, a.height())
+    for c, _nr, _tx in a.schritt_leisten["ordner"].chips:
+        assert c.height() >= c.minimumSizeHint().height()
 
 
 def test_reiter_aufraeumen_postfach(fenster):
-    """Quelle „Postfach“ (0.1.22): ohne Konto nur „Konto hinzufügen …“, nichts gestaucht — auch im kleinen Fenster; der
-    Konto-Dialog zeigt je Anbieter die passenden Felder (Outlook: Client-ID statt Passwort)."""
+    """Quelle „Postfach“: ohne Konto steht Schritt ① Konto mit den Anbieter-Kacheln (auch Gmail) offen, nichts gestaucht — je
+    Anbieter die passenden Felder (Outlook: Client-ID statt Passwort, anderer Server: Server und Port)."""
     f, app = fenster
     reiter = f.centralWidget()
     reiter.setCurrentIndex(3); app.processEvents()
     a = f.aufraeumen
     a.quelle_setzen("postfach"); app.processEvents()
-    assert a.postfach_box.isVisible() and not a.was_box.isVisible() and not a.ordner_zeile.isVisible() and not a.datei_optionen.isVisible()
-    assert a.konto_neu_knopf.isEnabled() and not a.start_knopf.isEnabled() and not a.konto_weg_knopf.isEnabled()
-    for w in (a.konto_wahl, a.konto_neu_knopf, a.pf_ordner_wahl, a.pf_ordner_knopf, a.pf_max, a.pf_tage, a.pf_reihenfolge,
-              a.pf_ungelesen, a.pf_archiv_knopf, a.start_knopf, a.suche, *a.quelle_knoepfe.values()):
-        assert w.height() >= w.minimumSizeHint().height(), w
-    f.resize(560, 480); app.processEvents()
-    assert a.tabelle.height() >= 100
-    from kai_ki.aufraeumfenster import KontoDialog
-    d = KontoDialog(a); d.show(); app.processEvents()
-    for k, pw, cid in (("icloud", True, False), ("webde", True, False), ("outlook", False, True), ("anders", True, False)):
-        d.anbieter.setCurrentIndex(d.anbieter.findData(k)); app.processEvents()
+    assert a.stapel.currentIndex() == a.seiten_index["konto"] and a.konto_form.isVisible() and not a.konten_karte.isVisible()
+    assert not a.start_knopf.isEnabled() and a.konto_form.ok_knopf.isEnabled()
+    d = a.konto_form
+    assert list(d.kacheln) == ["icloud", "webde", "gmail", "outlook", "anders"]
+    for k, pw, cid in (("icloud", True, False), ("webde", True, False), ("gmail", True, False), ("outlook", False, True), ("anders", True, False)):
+        d.anbieter_setzen(k); app.processEvents()
         assert d.passwort.isVisible() == pw and d.client_id.isVisible() == cid and d.host.isVisible() == (k == "anders")
-        for w in (d.adresse, d.ok_knopf, *([d.passwort] if pw else [d.client_id])):
+        for w in (d.adresse, d.ok_knopf, *([d.passwort] if pw else [d.client_id]), *d.kacheln.values()):
             assert w.height() >= w.minimumSizeHint().height(), (k, w)
-    d.reject()
+    f.resize(560, 480); app.processEvents()
+    for w in (d.adresse, d.ok_knopf):
+        assert w.height() >= w.minimumSizeHint().height()
+    a.schritt_setzen(1); app.processEvents()
+    for w in (a.pf_max, a.pf_ungelesen, a.p_start_knopf, *a.pf_tage_knoepfe.values()):
+        assert w.height() >= w.minimumSizeHint().height(), w
     a.quelle_setzen("ordner"); app.processEvents()
-    assert a.was_box.isVisible() and not a.postfach_box.isVisible() and a.auswahl_baum.height() >= 60
+    assert a.stapel.currentIndex() == a.seiten_index["ordner_auswahl"] and a.schritt_leisten["ordner"].isVisible()
+    assert not a.schritt_leisten["postfach"].isVisible()

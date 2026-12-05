@@ -1,107 +1,102 @@
-"""Welcher Sprecher spricht? (Peter 2026-12-02: Qwen3-TTS als zweiter Sprecher neben Chatterbox.) EINE Stelle für die Wahl:
-ein Sprechauftrag aus KAI kann den Sprecher vorgeben (`sprecher`), sonst gilt die Einstellung der App (Reiter „Gerät“ →
-„Sprechen“). Beide Sprecher gibt es nur einmal auf dem Mac; der gerade nicht gebrauchte bleibt aus (spart Arbeitsspeicher)."""
-import base64
-from pathlib import Path
+"""Vorlesen mit EINER festen Stimme (Peter 2026-12-05, Klick-Dummy „KAI KI · Aufräumen, Chat und Vorlesen“): Männerstimme · Qwen3-TTS
+für alles — Vorlesen im Chat der App, im Chat im Heimnetz und jeder Sprechauftrag aus KAI (auch die Erklärvideos). Keine Auswahl
+mehr; was ein Auftrag aus KAI an Sprecher/Stimme/Stimmprobe mitschickt, wird nicht benutzt und im Protokoll vermerkt.
 
-from .sprecher import Sprecher, SprecherFehler, stimme_vorbereiten
+Laden (Einstellungen → Vorlesen → „Stimme beim Start laden“):
+- **an**: beim Start der App im Hintergrund laden, bleibt im Arbeitsspeicher — Vorlesen kommt sofort;
+- **aus**: erst beim ersten Vorlesen laden und nach 15 Minuten ohne Vorlesen wieder freigeben (Dienst beenden).
+Vorgabe nach Arbeitsspeicher: ab 24 GB an, darunter aus (umstellbar, gemerkt in `vorlesen_vorladen`).
 
-SPRECHER_MODELLE = {
-    "chatterbox": ("Chatterbox", "bewährt, eigene Stimmprobe"),
-    "qwen3": ("Qwen3-TTS", "neu, natürlicher Klang (Probe)"),
-}
-VORGABE_SPRECHER = "chatterbox"
-STIMMEN = {"maennlich": "Männerstimme", "weiblich": "Frauenstimme"}
+Es gibt EIN Exemplar für die ganze App (app.py `sprecher_holen`); alle Wege (Chat, Heimnetz, KAI-Aufträge) laufen über dessen Sperre
+(QwenSprecher.lock) — nacheinander, nie zwei Dienste. Chatterbox (sprecher.py) wird nicht mehr benutzt."""
+import threading
+import time
+
+from .sprecher import SprecherFehler
+
+FEST = {"sprecher": "qwen3", "eingebaut": "maennlich"}
+STIMME_NAME = "Männerstimme · Qwen3-TTS"
+FREIGABE_S = 15 * 60                     # aus: nach so langer Zeit ohne Vorlesen wird der Sprecher beendet
+VORLADEN_AB_GB = 24                      # Vorgabe „beim Start laden“ ab so viel Arbeitsspeicher
+
+# Rückwärts: ältere Prüfungen/Einstellungen kennen diese Namen noch (Einstellungen „sprecher_modell“/„sprecher_stimme“ wirken nicht mehr)
+SPRECHER_MODELLE = {"qwen3": ("Qwen3-TTS", "feste Männerstimme")}
+VORGABE_SPRECHER = "qwen3"
+STIMMEN = {"maennlich": "Männerstimme"}
 VORGABE_STIMME = "maennlich"
 
-# Stimmen für „Vorlesen“ im Chat der App (Peter 2026-12-02: „können wir die nicht unten anbieten zum Auswählen für den
-# normalen Chat … der andere ist ja in den Grundeinstellungen eingestellt, wo unser Service drüber läuft“). Der Chat hat seine
-# EIGENE Wahl unten; die Karte „Gerät → Sprechen“ bleibt die Grundeinstellung für Sprechaufträge aus KAI.
-CHAT_STIMMEN = [
-    {"key": "qwen3:weiblich", "name": "Frauenstimme", "sprecher": "qwen3", "eingebaut": "weiblich"},
-    {"key": "qwen3:maennlich", "name": "Männerstimme", "sprecher": "qwen3", "eingebaut": "maennlich"},
-    {"key": "chatterbox", "name": "Chatterbox-Stimme", "sprecher": "chatterbox"},
-    {"key": "qwen3:probe", "name": "Eigene Stimmprobe", "sprecher": "qwen3", "probe": True},
-    {"key": "chatterbox:probe", "name": "Eigene Stimmprobe", "sprecher": "chatterbox", "probe": True},
-]
+
+def vorladen_vorgabe(ram_gb: int | None) -> bool:
+    """„Stimme beim Start laden“, solange nichts gewählt ist: ab 24 GB an (Mac mini), darunter aus (MacBook Air 16 GB)."""
+    return bool(ram_gb) and ram_gb >= VORLADEN_AB_GB
 
 
-def chat_stimme(key) -> dict:
-    """Eintrag zur gespeicherten Chat-Stimme; Unbekanntes → erster Eintrag."""
-    return next((e for e in CHAT_STIMMEN if e["key"] == key), CHAT_STIMMEN[0])
+def vorladen_an(cfg: dict, ram_gb: int | None) -> bool:
+    """Gewählt (gemerkt) vor der Vorgabe nach Arbeitsspeicher."""
+    v = cfg.get("vorlesen_vorladen")
+    return bool(v) if isinstance(v, bool) else vorladen_vorgabe(ram_gb)
 
 
-def chat_stimme_vorgabe(cfg: dict) -> str:
-    """Noch nichts gewählt: wie bisher — eigene Stimmprobe (falls hinterlegt) bzw. die Grundeinstellung der Karte „Sprechen“."""
-    if cfg.get("chat_stimme_wahl") in {e["key"] for e in CHAT_STIMMEN}:
-        return cfg["chat_stimme_wahl"]
-    m = modell_waehlen(None, cfg.get("sprecher_modell"))
-    if cfg.get("chat_stimme"):
-        return f"{m}:probe"
-    return "chatterbox" if m == "chatterbox" else f"qwen3:{stimme_waehlen(None, cfg.get('sprecher_stimme'))}"
+def abweichung(modell=None, eingebaut=None, stimme: dict | None = None) -> str:
+    """Was ein Sprechauftrag aus KAI anders vorgibt als die feste Stimme — Text fürs Protokoll, leer = nichts."""
+    teile = []
+    if modell and modell != FEST["sprecher"]:
+        teile.append(f"Sprecher „{modell}“")
+    if eingebaut and eingebaut != FEST["eingebaut"]:
+        teile.append(f"Stimme „{eingebaut}“")
+    if stimme and stimme.get("data"):
+        teile.append("Stimmprobe")
+    if not teile:
+        return ""
+    return " und ".join(teile) + f" aus dem Auftrag nicht benutzt — es spricht immer die feste Stimme ({STIMME_NAME})."
 
 
-def braucht(e: dict) -> list[str]:
-    """Welche Modelle (modelle.py) diese Stimme auf dem Mac braucht."""
-    if e["sprecher"] == "chatterbox":
-        return ["chatterbox"]
-    return ["qwen-klon"] if e.get("probe") else ["qwen-klon", "qwen-entwurf"]
-
-
-def stimme_da(e: dict) -> bool:
-    """Liegt alles für diese Stimme auf dem Mac? (Peter 2026-12-02: die Auswahl zeigt nur Geladenes.) Eine eingebaute Stimme, die
-    schon einmal erzeugt wurde, braucht das Entwurfsmodell nicht mehr."""
+def fehlt() -> list[str]:
+    """Was für die feste Stimme noch NICHT auf dem Mac liegt (geladen wird nur unter Einstellungen → Modelle). Ist die
+    Männerstimme schon einmal erzeugt, braucht es das Entwurfsmodell (VoiceDesign) nicht mehr."""
     from . import modelle
-    ids = braucht(e)
-    if "qwen-entwurf" in ids:
-        from .sprecher_qwen import STAND, STIMMEN
-        if (STIMMEN / f"eingebaut-{e['eingebaut']}-{STAND}.wav").exists():
-            ids = [i for i in ids if i != "qwen-entwurf"]
-    return all(modelle.auf_dem_mac(i) for i in ids)
+    from .sprecher_qwen import STAND, STIMMEN as ABLAGE
+    ids = ["qwen-klon"]
+    if not (ABLAGE / f"eingebaut-{FEST['eingebaut']}-{STAND}.wav").exists():
+        ids.append("qwen-entwurf")
+    return [i for i in ids if not modelle.auf_dem_mac(i)]
 
 
-def chat_stimme_name(e: dict) -> str:
-    """Anzeige in der Auswahl: „Frauenstimme · Qwen3-TTS“."""
-    modell = SPRECHER_MODELLE[e["sprecher"]][0]
-    return e["name"] if modell in e["name"] else f"{e['name']} · {modell}"
+def braucht() -> list[str]:
+    """Modelle (modelle.py), die die feste Stimme braucht — für „Benutzt von“ in Einstellungen → Modelle."""
+    from .sprecher_qwen import STAND, STIMMEN as ABLAGE
+    if (ABLAGE / f"eingebaut-{FEST['eingebaut']}-{STAND}.wav").exists():
+        return ["qwen-klon"]
+    return ["qwen-klon", "qwen-entwurf"]
 
 
-def fehlt(modell: str, mit_probe: bool, eingebaut: str | None) -> list[str]:
-    """Was für diesen Sprechauftrag noch NICHT auf dem Mac liegt (0.1.27: geladen wird nur unter Einstellungen → Modelle — ein
-    Auftrag, z. B. zum Vertonen der Erklärvideos, löst keinen stillen Download von mehreren GB mehr aus)."""
-    e = {"sprecher": modell, "probe": mit_probe, "eingebaut": eingebaut or VORGABE_STIMME}
-    if modell == "qwen3" and not mit_probe:
-        from .sprecher_qwen import STAND, STIMMEN
-        if (STIMMEN / f"eingebaut-{e['eingebaut']}-{STAND}.wav").exists():
-            e["probe"] = True                 # schon erzeugte eingebaute Stimme braucht das Entwurfsmodell nicht mehr
+def fehlt_text(weg: list[str]) -> str:
     from . import modelle
-    return [i for i in braucht(e) if not modelle.auf_dem_mac(i)]
-
-
-def modell_waehlen(gewuenscht, einstellung) -> str:
-    """Vorgabe aus dem Auftrag vor der Einstellung; Unbekanntes → Chatterbox."""
-    for m in (gewuenscht, einstellung):
-        if m in SPRECHER_MODELLE:
-            return m
-    return VORGABE_SPRECHER
-
-
-def stimme_waehlen(gewuenscht, einstellung) -> str:
-    """Eingebaute Stimme (nur Qwen3-TTS ohne Stimmprobe): „weiblich“/„maennlich“ aus dem Auftrag, sonst die Einstellung."""
-    for s in (gewuenscht, einstellung):
-        if s in STIMMEN:
-            return s
-    return VORGABE_STIMME
+    namen = " und ".join((modelle.eintrag(i) or {}).get("name", i) for i in weg)
+    return f"{namen} liegt nicht auf diesem Mac — in KAI KI unter Einstellungen → „Modelle auf diesem Mac“ laden."
 
 
 class SprecherWahl:
-    """Gleiche Schnittstelle wie Sprecher (sprechen/stoppen) — wählt je Auftrag Chatterbox oder Qwen3-TTS."""
+    """Die feste Stimme der App (Name bleibt aus Rückwärtsgründen). Gleiche Schnittstelle wie bisher: `sprechen(text, sprache, …)`,
+    `stoppen()`. Dazu `vorladen()`, `frei_geben_wenn_ruhig()` und `zustand()` für Einstellungen → Vorlesen."""
 
-    def __init__(self, cfg: dict, hoerer_holen=None):
+    def __init__(self, cfg: dict, hoerer_holen=None, ram_gb: int | None = None, uhr=time.monotonic, melden=lambda t: None):
         self.cfg = cfg
         self.hoerer_holen = hoerer_holen
-        self.chatterbox = Sprecher()
+        self.ram = ram_gb
+        self.uhr = uhr                           # in Prüfungen ersetzbar (Freigabe nach 15 Minuten)
+        self.melden = melden                     # Meldung an die Aktivität (Laden, Freigabe, Fehler)
         self._qwen = None
+        self._sperre = threading.Lock()          # schützt _aktiv, _laedt, _zuletzt
+        self._aktiv = 0                          # wie viele gerade sprechen (oder warten)
+        self._laedt = False
+        self._fehler = ""
+        self._zuletzt = self.uhr()
+
+    # ---------- Einstellung ----------
+    @property
+    def vorladen_an(self) -> bool:
+        return vorladen_an(self.cfg, self.ram)
 
     @property
     def qwen(self):
@@ -110,43 +105,120 @@ class SprecherWahl:
             self._qwen = QwenSprecher(self.hoerer_holen)
         return self._qwen
 
-    def modell(self, gewuenscht=None) -> str:
-        return modell_waehlen(gewuenscht, self.cfg.get("sprecher_modell"))
+    def bereit(self) -> bool:
+        return self._qwen is not None and self._qwen.bereit()
 
+    def zustand(self) -> str:
+        """'geladen' | 'laedt' | 'aus' | 'fehlt' (Modell nicht auf dem Mac) — für die Plakette in Einstellungen → Vorlesen."""
+        if self._laedt:
+            return "laedt"
+        if self.bereit():
+            return "geladen"
+        try:
+            if fehlt():
+                return "fehlt"
+        except Exception:  # noqa: BLE001 — nur Anzeige
+            pass
+        return "aus"
+
+    def modell(self, _gewuenscht=None) -> str:
+        return FEST["sprecher"]
+
+    # ---------- Sprechen ----------
     def sprechen(self, text: str, sprache: str = "de", lebhaft=None, tempo=None, stimme: dict | None = None,
                  fortschritt=lambda t: None, modell=None, eingebaut=None) -> tuple[bytes, float]:
-        m = self.modell(modell)
-        mit_probe = bool(stimme and stimme.get("data"))
-        weg = fehlt(m, mit_probe, stimme_waehlen(eingebaut, self.cfg.get("sprecher_stimme")))
+        """Text → WAV mit der festen Stimme. lebhaft/tempo (Chatterbox) sowie modell/eingebaut/stimme (Vorgaben aus KAI) werden nicht
+        benutzt; eine Abweichung steht im Protokoll des Sprechers (sprecher-qwen.log) — der Arbeiter meldet sie zusätzlich der Aktivität."""
+        hinweis = abweichung(modell, eingebaut, stimme)
+        if hinweis:
+            self._log(hinweis)
+        weg = fehlt()
         if weg:
-            from . import modelle
-            namen = " und ".join((modelle.eintrag(i) or {}).get("name", i) for i in weg)
-            raise SprecherFehler(f"{namen} liegt nicht auf diesem Mac — in KAI KI unter Einstellungen → „Modelle auf diesem Mac“ laden.")
-        if m == "chatterbox":
-            if self._qwen is not None and self._qwen.bereit():
-                self._qwen.stoppen()                    # Arbeitsspeicher frei für den anderen Sprecher
-            return self.chatterbox.sprechen(text, sprache, lebhaft, tempo, stimme, fortschritt=fortschritt)
-        if self.chatterbox.bereit():
-            self.chatterbox.stoppen()
-        probe = None
+            raise SprecherFehler(fehlt_text(weg))
+        with self._sperre:
+            self._aktiv += 1
+            neu = not self.bereit()
+            if neu:
+                self._laedt = True
         try:
-            if stimme and stimme.get("data"):
-                roh = base64.b64decode(stimme["data"])
-                from .sprecher_qwen import pruefsumme
-                probe = stimme_vorbereiten(roh, stimme.get("mime", "audio/wav"))
-                schluessel = pruefsumme(roh)
-            else:
-                schluessel = None
-            return self.qwen.sprechen(text, sprache, stimme_pfad=probe, stimme_schluessel=schluessel,
-                                      eingebaut=stimme_waehlen(eingebaut, self.cfg.get("sprecher_stimme")), fortschritt=fortschritt)
+            if neu:
+                fortschritt("Stimme wird geladen …")
+            wav = self.qwen.sprechen(text, sprache, eingebaut=FEST["eingebaut"], fortschritt=fortschritt)
+            self._fehler = ""
+            return wav
+        except Exception as e:
+            self._fehler = str(e)
+            raise
         finally:
-            if probe:
-                Path(probe).unlink(missing_ok=True)
+            with self._sperre:
+                self._aktiv -= 1; self._laedt = False; self._zuletzt = self.uhr()
+
+    def vorladen(self, fortschritt=lambda t: None) -> bool:
+        """Im Hintergrund laden (Start der App mit „Stimme beim Start laden“ = an): Dienst starten und die Männerstimme einmal
+        erzeugen, damit das erste Vorlesen sofort kommt. Fehlt ein Modell, wird nichts geladen (→ False)."""
+        if fehlt():
+            return False
+        with self._sperre:
+            if self._laedt:
+                return True
+            self._laedt = True
+        try:
+            q = self.qwen
+            with q.lock:
+                q.starten(fortschritt)
+                q.eingebaute_stimme(FEST["eingebaut"], "de", fortschritt)
+            self._fehler = ""
+            return True
+        except Exception as e:  # noqa: BLE001 — Anzeige in Einstellungen → Vorlesen
+            self._fehler = str(e); self.melden(f"Stimme ließ sich nicht laden: {e}")
+            return False
+        finally:
+            with self._sperre:
+                self._laedt = False; self._zuletzt = self.uhr()
+
+    def vorladen_im_hintergrund(self, fortschritt=lambda t: None) -> threading.Thread:
+        t = threading.Thread(target=self.vorladen, args=(fortschritt,), name="stimme-laden", daemon=True)
+        t.start()
+        return t
+
+    def frei_geben_wenn_ruhig(self) -> bool:
+        """„Stimme beim Start laden“ aus: nach 15 Minuten ohne Vorlesen den Sprecher beenden (Arbeitsspeicher frei). Nie während
+        gesprochen oder geladen wird. → True, wenn freigegeben."""
+        if self.vorladen_an or not self.bereit():
+            return False
+        with self._sperre:
+            if self._aktiv or self._laedt or self.uhr() - self._zuletzt < FREIGABE_S:
+                return False
+        q = self._qwen
+        if not q.lock.acquire(blocking=False):        # spricht gerade (anderer Weg) → später
+            return False
+        try:
+            q.stoppen()
+        finally:
+            q.lock.release()
+        self.melden("Stimme nach 15 Minuten ohne Vorlesen freigegeben (Arbeitsspeicher frei) — lädt beim nächsten Vorlesen neu.")
+        return True
+
+    def fehler(self) -> str:
+        return self._fehler
+
+    def ablauf_endet(self) -> None:
+        """Ein Ablauf (KAI-Verbindung) hält an: die Stimme gehört der App, nicht dem Ablauf — sie bleibt (bzw. wird nach 15 Minuten
+        ohne Vorlesen freigegeben)."""
 
     def stoppen(self) -> None:
-        self.chatterbox.stoppen()
+        """App beenden: Sprecher beenden."""
         if self._qwen is not None:
             self._qwen.stoppen()
 
+    def _log(self, text: str) -> None:
+        try:
+            from .sprecher_qwen import LOG
+            LOG.parent.mkdir(parents=True, exist_ok=True)
+            with open(LOG, "a", encoding="utf-8") as f:
+                f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {text}\n")
+        except OSError:
+            pass
 
-__all__ = ["SprecherWahl", "SprecherFehler", "SPRECHER_MODELLE", "STIMMEN", "modell_waehlen", "stimme_waehlen"]
+
+__all__ = ["SprecherWahl", "SprecherFehler", "STIMME_NAME", "FEST", "abweichung", "fehlt", "braucht", "vorladen_an", "vorladen_vorgabe"]

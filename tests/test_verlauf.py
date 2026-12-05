@@ -1,6 +1,6 @@
-"""Chatverlauf (0.1.26, Peter 2026-12-02: „gibt es auch den Chatverlauf … ja bitte bauen“) und eigene Stimmenwahl des Chats
-(„können wir die nicht unten anbieten zum Auswählen für den normalen Chat“). Reine Teile überall, das Fenster mit Qt
-„offscreen“ (KAI_KI_FENSTER=1 bzw. auf dem Mac)."""
+"""Chatverlauf (0.1.26, Peter 2026-12-02: „gibt es auch den Chatverlauf … ja bitte bauen“) und — ab 0.1.34 — „Vorlesen“ unter
+jeder Antwort mit der festen Stimme (Peter 2026-12-05, Klick-Dummy „Chat & Vorlesen“: keine Stimmenwahl und kein „Jede Antwort
+vorlesen“ mehr unten). Reine Teile überall, das Fenster mit Qt „offscreen“ (KAI_KI_FENSTER=1 bzw. auf dem Mac)."""
 import os
 import sys
 import time
@@ -8,7 +8,7 @@ from datetime import datetime
 
 import pytest
 
-from kai_ki import einstellungen, sprecher_wahl, verlauf
+from kai_ki import einstellungen, verlauf
 
 
 @pytest.fixture()
@@ -58,30 +58,6 @@ def test_zeit_kurz():
     assert verlauf.zeit_kurz("quatsch", h) == ""
 
 
-def test_chat_stimmen_vorgabe_und_bedarf(monkeypatch, tmp_path):
-    keys = [e["key"] for e in sprecher_wahl.CHAT_STIMMEN]
-    assert keys[0] == "qwen3:weiblich" and len(set(keys)) == len(keys)
-    # noch nichts gewählt: wie bisher (Stimmprobe bzw. Grundeinstellung), danach die eigene Wahl
-    assert sprecher_wahl.chat_stimme_vorgabe({}) == "chatterbox"
-    assert sprecher_wahl.chat_stimme_vorgabe({"sprecher_modell": "qwen3", "sprecher_stimme": "weiblich"}) == "qwen3:weiblich"
-    assert sprecher_wahl.chat_stimme_vorgabe({"chat_stimme": "/x.wav", "sprecher_modell": "qwen3"}) == "qwen3:probe"
-    assert sprecher_wahl.chat_stimme_vorgabe({"chat_stimme_wahl": "qwen3:maennlich", "sprecher_modell": "chatterbox"}) == "qwen3:maennlich"
-    assert sprecher_wahl.chat_stimme("unbekannt")["key"] == "qwen3:weiblich"
-    frau = sprecher_wahl.chat_stimme("qwen3:weiblich"); probe = sprecher_wahl.chat_stimme("qwen3:probe")
-    assert sprecher_wahl.braucht(frau) == ["qwen-klon", "qwen-entwurf"] and sprecher_wahl.braucht(probe) == ["qwen-klon"]
-    assert sprecher_wahl.braucht(sprecher_wahl.chat_stimme("chatterbox")) == ["chatterbox"]
-    # die Auswahl zeigt nur Geladenes (Peter 2026-12-02); eine schon erzeugte eingebaute Stimme braucht das Entwurfsmodell nicht mehr
-    from kai_ki import modelle, sprecher_qwen
-    da = {"qwen-klon"}
-    monkeypatch.setattr(modelle, "auf_dem_mac", lambda mid: mid in da)
-    monkeypatch.setattr(sprecher_qwen, "STIMMEN", tmp_path / "stimmen")
-    assert sprecher_wahl.stimme_da(probe) and not sprecher_wahl.stimme_da(frau)
-    (tmp_path / "stimmen").mkdir(); (tmp_path / "stimmen" / f"eingebaut-weiblich-{sprecher_qwen.STAND}.wav").write_bytes(b"RIFF")
-    assert sprecher_wahl.stimme_da(frau)
-    assert sprecher_wahl.chat_stimme_name(frau) == "Frauenstimme · Qwen3-TTS"
-    assert sprecher_wahl.chat_stimme_name(sprecher_wahl.chat_stimme("chatterbox")) == "Chatterbox-Stimme"
-
-
 # ---------- Fenster ----------
 fenster_nur = pytest.mark.skipif(sys.platform != "darwin" and not os.environ.get("KAI_KI_FENSTER"), reason="Fenster nur mit Qt prüfbar")
 
@@ -103,10 +79,12 @@ class EngineAttrappe:
 
 class SprecherAttrappe:
     def __init__(self):
-        self.aufrufe = []
+        self.aufrufe = []; self.halt = None
 
     def sprechen(self, text, sprache="de", lebhaft=None, tempo=None, stimme=None, fortschritt=lambda t: None, modell=None, eingebaut=None):
         self.aufrufe.append({"text": text, "stimme": stimme, "modell": modell, "eingebaut": eingebaut})
+        if self.halt is not None:                             # „spricht gerade“, bis die Prüfung es freigibt
+            self.halt.wait(5)
         raise RuntimeError("nur Prüfung")                     # kein afplay im Test
 
 
@@ -121,13 +99,11 @@ def warten(app, bedingung, s=5.0):
 
 
 @fenster_nur
-def test_chatfenster_verlauf_und_stimme(ordner, monkeypatch):
+def test_chatfenster_verlauf_und_vorlesen(ordner, monkeypatch):
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from PySide6.QtWidgets import QApplication
     app = QApplication.instance() or QApplication([])
-    import kai_ki.chatfenster as cf
     from kai_ki.chatfenster import MARKIERUNG, ChatFenster
-    monkeypatch.setattr(cf, "stimme_da", lambda e: True)
     eng, sp = EngineAttrappe(), SprecherAttrappe()
     cfg = einstellungen.laden(); gespeichert = []
     c = ChatFenster(lambda: eng, lambda: None, lambda: sp, cfg, lambda x: gespeichert.append(dict(x)))
@@ -158,23 +134,30 @@ def test_chatfenster_verlauf_und_stimme(ordner, monkeypatch):
         c.liste.fragen = lambda *_: False; c.liste.loeschen(alt); assert verlauf.laden(alt)
         c.liste.fragen = lambda *_: True; c.liste.loeschen(alt)
         assert verlauf.laden(alt) is None and c.gid is None and c.liste.liste.count() == 0
-        # Stimme unten: eigene Wahl des Chats, geht so an den Sprecher
-        c.auswahlen_fuellen(); i = c.stimme_wahl.findData("qwen3:weiblich"); c.stimme_wahl.setCurrentIndex(i); c.stimme_wahl.activated.emit(i)
-        assert cfg["chat_stimme_wahl"] == "qwen3:weiblich" and not c.probe_knopf.isVisibleTo(c)
-        assert "sprecher_modell" not in cfg                     # Grundeinstellung für KAI bleibt unberührt
-        c.vorlesen("Hallo"); assert warten(app, lambda: sp.aufrufe)
-        assert sp.aufrufe[-1]["modell"] == "qwen3" and sp.aufrufe[-1]["eingebaut"] == "weiblich" and sp.aufrufe[-1]["stimme"] is None
-        assert warten(app, lambda: c.vorlesen_knopf.isEnabled())
-        # eigene Stimmprobe: ohne Datei kein Vorlesen, mit Datei geht sie mit
-        monkeypatch.setattr("kai_ki.chatfenster.QFileDialog.getOpenFileName", lambda *a, **k: ("", ""))
-        k = c.stimme_wahl.findData("chatterbox:probe"); c.stimme_wahl.setCurrentIndex(k); c.stimme_wahl.activated.emit(k)
-        assert c.probe_knopf.isVisibleTo(c) and c.probe_knopf.text() == "Stimmprobe wählen …"
-        n = len(sp.aufrufe); c.vorlesen("Hallo"); app.processEvents()
-        assert len(sp.aufrufe) == n and "erst eine Datei" in c.hinweis.text()
-        probe = ordner / "probe.wav"; probe.write_bytes(b"RIFFprobe"); cfg["chat_stimme"] = str(probe); c.probe_beschriften()
-        assert c.probe_knopf.text() == "probe.wav"
-        c.vorlesen("Hallo"); assert warten(app, lambda: len(sp.aufrufe) == n + 1)
-        assert sp.aufrufe[-1]["modell"] == "chatterbox" and sp.aufrufe[-1]["stimme"]["mime"] == "audio/wav"
+        # Vorlesen unter JEDER Antwort (0.1.34): keine Leiste unten mehr, feste Stimme (keine Vorgaben an den Sprecher)
+        for name in ("stimme_wahl", "auto_vorlesen", "probe_knopf", "vorlesen_knopf"):
+            assert not hasattr(c, name), name
+        c.eingabe.setPlainText("Wie lange kocht ein Ei?"); c.senden(); assert warten(app, lambda: not c.laeuft)
+        c.eingabe.setPlainText("Und hart?"); c.senden(); assert warten(app, lambda: not c.laeuft)
+        html = c.anzeige.toHtml()
+        assert "vorlesen:1" in html and "vorlesen:3" in html and c.anzeige.toPlainText().count("Vorlesen") == 2
+        assert "Etwa sieben Minuten." in c.anzeige.toPlainText()
+        from PySide6.QtCore import QUrl
+        import threading
+        sp.halt = threading.Event()
+        c.verweis_geklickt(QUrl("vorlesen:1")); assert warten(app, lambda: sp.aufrufe)
+        assert sp.aufrufe[-1] == {"text": "Etwa sieben Minuten.", "stimme": None, "modell": None, "eingebaut": None}
+        assert c.spricht == 1 and "wird gesprochen …" in c.anzeige.toPlainText()          # nur diese Antwort
+        assert c.anzeige.toPlainText().count("Vorlesen") == 1
+        c.verweis_geklickt(QUrl("vorlesen:1"))                                            # noch einmal = anhalten
+        assert c.spricht is None and "wird gesprochen" not in c.anzeige.toPlainText()
+        sp.halt.set(); app.processEvents(); time.sleep(0.1); app.processEvents()
+        assert "fehlgeschlagen" not in c.hinweis.text()                                  # angehaltener Lauf meldet nichts mehr
+        sp.halt = None
+        c.verweis_geklickt(QUrl("vorlesen:3")); assert warten(app, lambda: "fehlgeschlagen" in c.hinweis.text())
+        assert c.spricht is None and len(sp.aufrufe) == 2
+        c.verweis_geklickt(QUrl("vorlesen:0")); app.processEvents()                       # eine Frage wird nicht vorgelesen
+        assert len(sp.aufrufe) == 2
         # mit gekoppelter KAI: Knopf sichtbar, öffnet den KI-Chat
         cfg["verbindungen"] = [{"kai_url": "https://kai-bsb.de/test/", "token": "t", "name": "Mac"}]
         c.symbole_auffrischen(); assert c.kai_knopf.isVisibleTo(c)

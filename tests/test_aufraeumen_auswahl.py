@@ -155,7 +155,8 @@ def test_zwei_laeufe_nacheinander(tmp_path):
     erg = _lauf(d, KI({"zettel.txt": ("Notizen", "Einkauf")}), auswahl)
     a = af.ausfuehren(d, erg["eintraege"], prot, auswahl=auswahl)
     assert a["anzahl"] == 4 and not a["fehler"]
-    assert (d / "Doppelt" / "scan2.txt").exists() and (d / "Fotos" / "foto.txt").exists()
+    # ab 0.1.34 ist „neuer Name“ vorgewählt: foto.txt heißt jetzt so, wie die KI es vorgeschlagen hat
+    assert (d / "Doppelt" / "scan2.txt").exists() and (d / "Fotos" / "Lindau Urlaub.txt").exists()
     # leere Quellordner bleiben stehen und werden genannt (nie gelöscht)
     assert a["leere_ordner"] == [U1, U2] and (d / U1 / "Unter").is_dir() and (d / U2).is_dir()
     lauf1 = af.laeufe(prot)[0]
@@ -174,15 +175,15 @@ def test_zwei_laeufe_nacheinander(tmp_path):
     baum = f.split("Beispielnamen der neuesten Dateien):\n", 1)[1].splitlines()
     assert baum[0] == "Aus früheren Läufen — hierhin bevorzugt einsortieren:"
     trenner = baum.index("Weitere vorhandene Ordner:")
-    assert "Fotos — 1 Datei, z. B.: foto.txt" in baum[1:trenner] and any(z.startswith("Boot — ") for z in baum[trenner:])
+    assert "Fotos — 1 Datei, z. B.: Lindau Urlaub.txt" in baum[1:trenner] and any(z.startswith("Boot — ") for z in baum[trenner:])
     assert U1 not in f and U2 not in f                                                   # leere frühere Quellen sind kein Ziel
     assert erg2["eintraege"][0]["ordner"] == "Fotos"
     af.ausfuehren(d, erg2["eintraege"], prot, auswahl={"ordner": [U3]})
-    assert (d / "Fotos" / "Altes Foto.txt").exists() is False and (d / "Fotos" / "alt.txt").exists()
+    assert (d / "Fotos" / "Altes Foto.txt").exists() and not (d / U3 / "alt.txt").exists()
 
     # Rückgängig je Lauf: erst Lauf 2, dann Lauf 1
     af.rueckgaengig(prot)
-    assert (d / U3 / "alt.txt").exists() and (d / "Fotos" / "foto.txt").exists()
+    assert (d / U3 / "alt.txt").exists() and (d / "Fotos" / "Lindau Urlaub.txt").exists()
     af.rueckgaengig(prot)
     assert _bestand(d) == vorher and not (d / "Fotos").exists() and not (d / "Doppelt").exists()
 
@@ -262,3 +263,85 @@ def test_kopf_haekchen_wirken_nur_auf_sichtbare_zeilen():
     assert [x["umbenennen"] for x in e] == [True, False, True, False, False, False]
     assert af.kopf_zustand(e, af.sichtbare(e, "", "unklar"), "verschieben") == "leer"
     assert af.kopf_zustand(e, [], "umbenennen") == "leer"
+
+
+# ---------------------------------------------------------------- ab 0.1.34: Kacheln, Gruppen nach Ziel, Häkchen „ausführen“
+
+def test_kacheln_zaehlen_und_filtern():
+    e = _liste()
+    vorhanden = ["Rechnungen", "Rechnungen/2026", "Boot", "Doppelt"]
+    z = af.kacheln_zaehlen(e, vorhanden)
+    assert z == {"alle": 6, "einsortieren": 2, "namen": 2, "doppelt": 2, "unklar": 1, "neue_ordner": 1}   # neu: nur „Fotos“
+    assert [i for i, x in enumerate(e) if af.kachel_passt(x, "unklar")] == [3]
+    assert [i for i, x in enumerate(e) if af.kachel_passt(x, "neue_ordner", vorhanden)] == [2]
+    assert [i for i, x in enumerate(e) if af.kachel_passt(x, "namen")] == [0, 2]
+
+
+def test_gruppen_nach_ziel_unklar_oben_doppelt_unten():
+    e = _liste()
+    g = af.gruppen_bilden(e, ["Rechnungen/2026", "Boot"])
+    assert [(x["art"], x["titel"], x["indizes"]) for x in g] == [
+        ("unklar", "\x00unklar", [3]), ("ziel", "Rechnungen/2026", [0]), ("ziel", "Fotos", [2]), ("ziel", "Boot", [4]),
+        ("doppelt", "\x00doppelt", [1, 5])]
+    assert [x["neu"] for x in g] == [False, False, True, False, False]
+    assert [x["art"] for x in af.gruppen_bilden(e, kachel="doppelt")] == ["doppelt"]
+    assert af.gruppen_bilden(e, kachel="einsortieren")[0]["indizes"] == [0]
+
+
+def test_haekchen_ausfuehren_aus_heisst_gar_nichts():
+    e = _liste()
+    tel, doppelt, foto, zettel, boot = e[0], e[1], e[2], e[3], e[4]
+    af.zeile_setzen(foto, False)                    # aus: weder verschieben noch umbenennen (sonst würde an Ort und Stelle umbenannt)
+    assert not foto["verschieben"] and not foto["umbenennen"] and af.aktion(foto) is None
+    af.zeile_setzen(foto, True)                     # an: verschieben und den vorgeschlagenen Namen übernehmen
+    assert foto["verschieben"] and foto["umbenennen"] and af.aktion(foto) == (f"{U2}/foto.txt", "Fotos/Lindau Urlaub.txt")
+    assert not af.zeile_waehlbar(zettel)            # unklar ohne Ordner: erst Ordner wählen
+    af.zeile_setzen(zettel, True)
+    assert not zettel["verschieben"]
+    assert not af.zeile_waehlbar(boot)              # liegt schon richtig, ohne neuen Namen: nichts zu tun
+    boot["name"] = "2026 Liegeplatz Vertrag"
+    assert af.zeile_waehlbar(boot)
+    af.zeile_setzen(boot, True)
+    assert not boot["verschieben"] and boot["umbenennen"] and af.aktion(boot) == ("Boot/Vertrag.pdf", "Boot/2026 Liegeplatz Vertrag.pdf")
+    assert af.auswahl_zaehlen(e) == {"gewaehlt": 5, "gesamt": 6, "namen": 2}       # Telekom: Name vorgeschlagen, Häkchen aus
+    af.zeile_setzen(doppelt, False)
+    assert af.auswahl_zaehlen(e)["gewaehlt"] == 4 and af.zeile_aktiv(tel)
+
+
+def test_rolle_aus_gemerkter_auswahl():
+    a = {"lose": True, "ordner": [U1], "auslassen": [U3, "Archiv/2024"]}
+    assert af.rolle_fuer(a, U1) == ("auf", False) and af.rolle_fuer(a, f"{U1}/Unter") == ("auf", True)
+    assert af.rolle_fuer(a, U3) == ("nie", False) and af.rolle_fuer(a, "Archiv/2024/Mai") == ("nie", True)
+    assert af.rolle_fuer(a, "Archiv") == ("ablage", False) and af.rolle_fuer(a, "Rechnungen") == ("ablage", False)
+
+
+def test_ziele_zur_wahl_ohne_gesperrte_und_doppelt():
+    e = _liste()
+    z = af.ziele_zur_wahl(e, ["Rechnungen", U1, "Doppelt", "Boot"], gesperrt=[U1, U2])
+    assert z == ["Boot", "Fotos", "Rechnungen", "Rechnungen/2026"]
+
+
+def test_lauf_zusammenfassung_fuer_verlauf(tmp_path):
+    d, prot = _dokumente(tmp_path), tmp_path / "protokoll"
+    auswahl = {"ordner": [U1, U2], "auslassen": [U3, U4]}
+    erg = _lauf(d, KI({"zettel.txt": ("Notizen/2026", "Einkauf")}), auswahl)
+    af.ausfuehren(d, erg["eintraege"], prot, auswahl=auswahl)
+    z = af.lauf_zusammenfassung(af.laeufe(prot)[0])
+    assert z["anzahl"] == 4 and dict(z["ziele"]) == {"Rechnungen/2026": 1, "Doppelt": 1, "Notizen/2026": 1, "Fotos": 1}
+    assert sorted(z["angelegt"]) == ["Doppelt", "Fotos", "Notizen/2026"]          # nur die tiefsten neuen Ordner
+    assert z["umbenannt"] == 3                                                      # scan1, zettel, foto (die Kopie nicht)
+    assert af.lauf_zusammenfassung({"datei": str(tmp_path / "fehlt.json"), "anzahl": 2})["anzahl"] == 2
+
+
+def test_geschaetzte_dauer_und_tempo(tmp_path):
+    assert af.dauer_text(30) == "unter einer Minute"
+    assert af.dauer_text(14 * 5) == "etwa 1–2 Minuten"                              # Beispiel aus dem Klick-Dummy
+    assert af.dauer_text(41 * 5) == "etwa 3–5 Minuten"
+    assert af.dauer_text(300 * 5) == "etwa 20–33 Minuten" and af.dauer_text(5000 * 5).endswith("Stunden")
+    assert af.rest_text(38) == "noch etwa 40 s" and af.rest_text(200) == "noch etwa 3 min"
+    assert af.tempo(tmp_path, "datei") == 5.0 and af.tempo(tmp_path, "datei_ohne_inhalt") == 1.0 and af.tempo(tmp_path, "mail") == 5.0
+    for s in (8.0, 2.0, 4.0, 30.0, 6.0, 7.0):                                         # die letzten 5, Mittelwert (Median)
+        af.tempo_merken(tmp_path, "datei", s)
+    assert af.tempo(tmp_path, "datei") == 6.0 and af.tempo(tmp_path, "mail") == 5.0
+    af.tempo_merken(tmp_path, "datei", 0)                                            # ungültig: nicht gemerkt
+    assert af.tempo(tmp_path, "datei") == 6.0

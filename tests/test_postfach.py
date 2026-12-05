@@ -467,3 +467,81 @@ def test_mac_schluesselbund_befehle_ohne_klartext():
     nicht = sb.MacSchluesselbund(ausfuehren=lambda argv, **kw: R(44))
     assert nicht.lesen("x") is None
     nicht.loeschen("x")                                                     # gibt es nicht: kein Fehler
+
+
+# ---------------------------------------------------------------- ab 0.1.34: Gmail, verständliche Ordnernamen, Zählen
+
+def _speicher(konto):
+    speicher = sb.Arbeitsspeicher(); speicher.speichern(sb.schluessel(konto["id"], "passwort"), PASSWORT)
+    return speicher
+
+
+def _gmail_befuellen(server):
+    """Ordner, wie Gmail sie per IMAP zeigt (SPECIAL-USE), in deutscher Fassung."""
+    server.ordner("[Gmail]", ["\\Noselect", "\\HasChildren"])
+    for name, flag in (("[Gmail]/Alle Nachrichten", "\\All"), ("[Gmail]/Papierkorb", "\\Trash"), ("[Gmail]/Spam", "\\Junk"),
+                       ("[Gmail]/Gesendet", "\\Sent"), ("[Gmail]/Entw&APw-rfe", "\\Drafts"), ("[Gmail]/Markiert", "\\Flagged"),
+                       ("[Gmail]/Wichtig", "\\Important")):
+        server.ordner(name, [flag])
+    server.ordner("Rechnungen")
+    server.mail("INBOX", mail("Telekom Rechnung Oktober", mid="<a@t>"))
+    server.mail("INBOX", mail("Vereinsfest", mid="<b@t>"))
+    server.mail("INBOX", mail("Ungelesen", mid="<c@t>"), flags=())
+
+
+def test_gmail_anbieter_und_app_passwort():
+    k = pf.konto_ordnen({"anbieter": "gmail", "adresse": " name@gmail.com ", "host": "boese.example", "port": 1})
+    assert (k["host"], k["port"], k["sicherheit"], k["anmeldung"], k["benutzer"]) == ("imap.gmail.com", 993, "ssl", "passwort", "name@gmail.com")
+    assert list(pf.ANBIETER) == ["icloud", "webde", "gmail", "outlook", "anders"]           # Reihenfolge der Kacheln (Klick-Dummy)
+    assert len(pf.ANBIETER["gmail"]["anleitung"]) == 3 and "Labels" in pf.ANBIETER["gmail"]["hinweis"]
+    assert pf.geheimnis_ordnen("gmail", "abcd efgh ijkl mnop") == "abcdefghijklmnop"          # Google zeigt es in Vierergruppen
+    assert pf.geheimnis_ordnen("icloud", "abcd-efgh-ijkl-mnop") == "abcd-efgh-ijkl-mnop"
+    assert "App-Passwort" in pf.anmeldefehler_text(k, "NO [AUTHENTICATIONFAILED]")
+
+
+def test_gmail_sonderordner_nie_ziel_und_nie_quelle(server):
+    _gmail_befuellen(server)
+    konto = _konto(server)
+    p = pf.verbinden(konto, _speicher(konto), oeffnen=_oeffnen)
+    try:
+        ordner = {o["roh"]: o for o in p.ordner()}
+    finally:
+        p.abmelden()
+    assert [r for r, o in ordner.items() if pf.ist_quelle(o)] == ["INBOX", "Rechnungen"]
+    assert [pf.ordner_titel(o) for r, o in ordner.items() if pf.ist_ziel(o, "INBOX")] == ["Rechnungen"]
+    assert pf.ordner_titel(ordner["INBOX"]) == "Posteingang" and pf.ordner_titel(ordner["[Gmail]/Alle Nachrichten"]) == "Alle Nachrichten"
+    assert pf.ordner_titel(ordner["[Gmail]/Papierkorb"]) == "Papierkorb" and pf.ordner_titel("[Google Mail]/Labels/Bank") == "Labels/Bank"
+    for o in ordner.values():
+        if o["roh"].startswith("[Gmail]"):
+            assert o["sperre_art"] == "sonder", o["roh"]
+    gesperrt = [o["anzeige"] for o in ordner.values() if o["anzeige"] and o["sperre_art"] == "sonder"]
+    for ziel in ("[Gmail]/Alle Nachrichten", "[Gmail]/Neu", "[Google Mail]/Neu", "[gmail]"):
+        assert pf.mail_ziel_sperre(ziel, gesperrt), ziel
+    assert pf.mail_ziel_sperre("Rechnungen/2026", gesperrt) is None
+
+
+def test_gmail_vorschlag_lehnt_alle_nachrichten_ab(server):
+    _gmail_befuellen(server)
+    erg, _meta, _v = _vorschlag(server, KI({"Telekom": "[Gmail]/Alle Nachrichten", "Vereinsfest": "Verein"}))
+    e = {x["betreff"]: x for x in erg["eintraege"]}
+    assert e["Telekom Rechnung Oktober"]["status"] == "unklar" and "Sonderordner" in e["Telekom Rechnung Oktober"]["grund"]
+    assert e["Vereinsfest"]["ordner"] == "Verein" and "Ungelesen" not in e
+
+
+def test_anzahl_je_ordner_und_mails_zaehlen(server):
+    from datetime import datetime, timezone
+    _postfach_befuellen(server)
+    server.mail("INBOX", mail("Alt", mid="<alt@t>"), datum=datetime(2020, 1, 1, tzinfo=timezone.utc))
+    konto = _konto(server)
+    speicher = _speicher(konto)
+    verb = lambda: pf.verbinden(konto, speicher, oeffnen=_oeffnen)  # noqa: E731
+    p = verb()
+    try:
+        assert p.anzahlen(["INBOX", "Rechnungen/2026", "Gibt es nicht"]) == {"INBOX": 7, "Rechnungen/2026": 1}
+    finally:
+        p.abmelden()
+    assert pf.mails_zaehlen(verb, "INBOX") == 6                                       # ungelesene nicht
+    assert pf.mails_zaehlen(verb, "INBOX", ungelesene_auslassen=False) == 7
+    assert pf.mails_zaehlen(verb, "INBOX", seit_tage=30, heute=datetime(2026, 10, 15)) == 5    # die von 2020 nicht
+    assert pf.suchkriterien(True, 30, datetime(2026, 10, 15)) == ["UNDELETED", "SEEN", "SINCE", "15-Sep-2026"]
+    assert not any(b.upper().startswith(("SELECT", "STORE", "UID STORE")) for b in server.befehle)   # nur gelesen

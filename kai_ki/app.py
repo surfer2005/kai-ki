@@ -24,8 +24,10 @@ from . import modelle
 from . import rechner
 from .lader import ABGEBROCHEN, Lader
 from .modellliste import ModellListe
-from .sprecher_wahl import (SPRECHER_MODELLE, STIMMEN, VORGABE_SPRECHER, VORGABE_STIMME, SprecherWahl,
-                           braucht, chat_stimme, chat_stimme_vorgabe)
+from .engine import parallel_plaetze
+from .heimnetz import HeimnetzDienst
+from .heimnetzfenster import HeimnetzGruppe, Schalter, plakette
+from .sprecher_wahl import STIMME_NAME, VORLADEN_AB_GB, SprecherWahl, braucht as stimme_braucht, vorladen_an
 
 STATUS_TEXT = {"aus": "nicht gestartet", "startet": "Modell wird geladen …", "bereit": "bereit – wartet auf Aufträge",
                "arbeitet": "liest gerade eine Seite …", "spricht": "spricht gerade einen Text …", "chattet": "beantwortet eine Frage aus dem KI-Chat …", "hoert": "erkennt gesprochene Sprache …", "getrennt": "KAI nicht erreichbar", "fehler": "Fehler"}
@@ -116,6 +118,16 @@ class Hauptbereich(QWidget):
         self._modus = "system"
         self.nav.currentRowChanged.connect(lambda r: self._gewaehlt(self.nav, r))
         self.nav_unten.currentRowChanged.connect(lambda r: self._gewaehlt(self.nav_unten, r))
+        # Die Höhe der Seitenlisten hängt am Stylesheet (Innenabstand der Einträge) — neu rechnen, sobald es greift bzw. wechselt
+        for n in (self.nav, self.nav_unten):
+            n.installEventFilter(self)
+
+    def eventFilter(self, obj, ev):
+        if ev.type() in (QEvent.StyleChange, QEvent.Polish, QEvent.FontChange, QEvent.Show) and obj in (self.nav, self.nav_unten) \
+                and not getattr(self, "_hoehe_geplant", False):
+            self._hoehe_geplant = True
+            QTimer.singleShot(0, lambda: (setattr(self, "_hoehe_geplant", False), self.nav_hoehe()))
+        return False
 
     def _navliste(self) -> QListWidget:
         n = QListWidget(); n.setObjectName("nav"); n.setIconSize(QSize(18, 18)); n.setFocusPolicy(Qt.NoFocus)
@@ -141,11 +153,15 @@ class Hauptbereich(QWidget):
         return len(self._seiten) - 1
 
     def nav_hoehe(self) -> None:
-        """Seiten-Listen so hoch wie ihre Einträge — der Rest der Leiste gehört den Gesprächen."""
+        """Seiten-Listen so hoch wie ihre Einträge — der Rest der Leiste gehört den Gesprächen. Gemessen wird JEDE Zeile mit dem
+        gerade gültigen Stylesheet (0.1.34: vorher wurde vor dem Stylesheet gerechnet — die Liste war zu niedrig, sie rollte und
+        „Chat“ war oben abgeschnitten); danach wieder ganz nach oben."""
         for n in (self.nav, self.nav_unten):
             n.ensurePolished()
-            zeile = max(n.sizeHintForRow(0), 30) if n.count() else 0
-            n.setFixedHeight(zeile * n.count() + 2 * n.frameWidth() + 4 * n.count())
+            n.doItemsLayout()
+            hoehe = sum(max(n.sizeHintForRow(i), n.visualItemRect(n.item(i)).height(), 30) for i in range(n.count()))
+            n.setFixedHeight(hoehe + 2 * n.frameWidth() + 4 * n.count() if n.count() else 0)
+            n.scrollToTop()
 
     def zusatz(self, w: QWidget) -> None:
         """Ein Bereich unter den Seiten (die Gesprächsliste des Chats)."""
@@ -203,6 +219,67 @@ def seite(titel: str, untertitel: str, inhalt: QWidget, rollen: bool = True, bre
     return r
 
 
+class VorlesenGruppe(QGroupBox):
+    """Einstellungen → „Vorlesen · für KAI und den Chat“ (0.1.34, Klick-Dummy „Chat & Vorlesen“): die feste Stimme, der Schalter „Stimme
+    beim Start laden“ (an = beim Start laden, bleibt im Speicher; aus = erst beim ersten Vorlesen, nach 15 Minuten ohne Vorlesen wieder
+    frei — Vorgabe nach Arbeitsspeicher) und der Zustand."""
+
+    def __init__(self, fenster: "Fenster"):
+        super().__init__("Vorlesen · für KAI und den Chat")
+        self.f = fenster
+        r = QGridLayout(self); r.setColumnMinimumWidth(0, 190); r.setColumnStretch(1, 1); r.setHorizontalSpacing(14); r.setVerticalSpacing(10)
+        stimme = QLabel(f"<b>{STIMME_NAME}</b> <span style='font-size:12px'>(fest)</span>"); stimme.setTextFormat(Qt.RichText)
+        r.addWidget(QLabel("Stimme"), 0, 0); r.addWidget(stimme, 0, 1)
+        z = QWidget(); h = QHBoxLayout(z); h.setContentsMargins(0, 0, 0, 0)
+        self.schalter = Schalter("Stimme beim Start laden"); self.schalter.setChecked(vorladen_an(fenster.cfg, fenster.ram))
+        self.schalter.toggled.connect(self.umschalten)
+        self.text = QLabel(""); self.text.setWordWrap(True); ton(self.text, "leise")
+        h.addWidget(self.schalter, 0, Qt.AlignTop); h.addWidget(self.text, 1)
+        r.addWidget(QLabel("Stimme beim Start laden"), 1, 0, Qt.AlignLeft | Qt.AlignTop); r.addWidget(z, 1, 1)
+        self.zustand = QLabel("")
+        z = QWidget(); h = QHBoxLayout(z); h.setContentsMargins(0, 0, 0, 0); h.addWidget(self.zustand); h.addStretch()
+        r.addWidget(QLabel("Zustand"), 2, 0); r.addWidget(z, 2, 1)
+        self.hinweis = QLabel(""); self.hinweis.setWordWrap(True); ton(self.hinweis, "leise")
+        r.addWidget(self.hinweis, 3, 0, 1, 2)
+        self.zeichnen()
+
+    def umschalten(self, an: bool) -> None:
+        self.f.cfg["vorlesen_vorladen"] = an; speichern(self.f.cfg)
+        if an:
+            self.f.sprecher_holen().vorladen_im_hintergrund()
+            QTimer.singleShot(400, self.zeichnen)
+        self.zeichnen()
+
+    def zeichnen(self) -> None:
+        an = vorladen_an(self.f.cfg, self.f.ram)
+        if self.schalter.isChecked() != an:
+            self.schalter.blockSignals(True); self.schalter.setChecked(an); self.schalter.blockSignals(False)
+        self.text.setText("An: wird beim Start geladen und bleibt im Speicher (etwa 4 GB) — Vorlesen kommt sofort." if an else
+                          "Aus: wird erst beim ersten Vorlesen geladen (das erste Mal dauert etwas) und nach 15 Minuten ohne Vorlesen "
+                          "wieder freigegeben.")
+        sp = self.f.sprecher_holen()
+        z = sp.zustand()
+        if z == "geladen":
+            plakette(self.zustand, "geladen · bereit", "gruen")
+        elif z == "laedt":
+            plakette(self.zustand, "wird geladen …", "blau")
+            if not getattr(self, "_folgt", False):                  # Stand verfolgen, bis geladen (nur ein Zeitgeber)
+                self._folgt = True
+                QTimer.singleShot(2000, lambda: (setattr(self, "_folgt", False), self.zeichnen()))
+        elif z == "fehlt":
+            plakette(self.zustand, "liegt nicht auf dem Mac — unter „Modelle auf diesem Mac“ Qwen3-TTS laden", "rot")
+        else:
+            plakette(self.zustand, "nicht geladen · lädt beim ersten Vorlesen" if not an else "nicht geladen", "gelb")
+        if sp.fehler():
+            self.zustand.setToolTip(sp.fehler())
+        vorgabe = (f"Vorgabe nach Arbeitsspeicher: ab {VORLADEN_AB_GB} GB an (Mac mini), darunter aus (z. B. MacBook mit 16 GB)"
+                   + (f" — dieser Mac: {self.f.ram} GB." if self.f.ram else "."))
+        ml = getattr(self.f, "modellliste", None)
+        alt = " Chatterbox wird nicht mehr benutzt — kann unter „Modelle auf diesem Mac“ entfernt werden." if ml and ml.da("chatterbox") else ""
+        self.hinweis.setText(vorgabe + " Keine Stimmenauswahl mehr: Vorlesen in KAI, im Chat, im Heimnetz und für die Erklärvideos nutzt immer "
+                             "diese Stimme." + alt)
+
+
 class Fenster(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -216,6 +293,8 @@ class Fenster(QMainWindow):
         self.engine: Engine | None = None
         self._chat_engine: Engine | None = None      # eigenes Antwort-Modell des Chats (nur mit genug Arbeitsspeicher)
         self.ram = ram_gb()
+        self._sprecher_sperre = threading.Lock()
+        self._chat_sperre = threading.RLock()        # chat_engine() wird auch aus dem Heimnetz (anderer Faden) gerufen
         self.protokoll = Protokoll()                 # Aktivität: läuft gerade + erledigt (bleibt nach Neustart)
         self.lader = Lader()                         # Laden im Hintergrund (nur über Einstellungen → Modelle)
         self.mac_stand: dict = {}; self._mac_misst = False   # Zustand des Macs für die Aktivität (0.1.31)
@@ -261,10 +340,13 @@ class Fenster(QMainWindow):
         # links ausgerichtet, Felder füllen die Breite (der macOS-Stil stellt ein Formular sonst schmal in die Mitte)
         f2.setFormAlignment(Qt.AlignLeft | Qt.AlignTop); f2.setLabelAlignment(Qt.AlignLeft)
         f2.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
-        self.modell = QComboBox(); self.sprecher_wahl = QComboBox(); self.stimme_wahl = QComboBox()
-        self.sprecher_hilfe = QLabel(""); self.sprecher_hilfe.setWordWrap(True); ton(self.sprecher_hilfe, "leise")
+        self.modell = QComboBox()
+        self.sprecher_hilfe = QLabel("Gilt für Lieferscheine lesen und den KI-Chat in KAI. Zur Wahl steht nur, was auf dem Mac liegt (sonst "
+                                     "„Weitere … laden“). Der Chat in dieser App hat oben seine eigene Wahl. Gesprochen wird immer mit der festen "
+                                     "Stimme (Vorlesen, unten).")
+        self.sprecher_hilfe.setWordWrap(True); ton(self.sprecher_hilfe, "leise")
         self.sprecher_hilfe.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Minimum)
-        f2.addRow("Modell für KAI-Aufträge", self.modell); f2.addRow("Sprecher", self.sprecher_wahl); f2.addRow("Eingebaute Stimme", self.stimme_wahl)
+        f2.addRow("Modell für KAI-Aufträge", self.modell)
         f2.addRow(self.sprecher_hilfe)
         sz = QHBoxLayout(); self.speichern_knopf = QPushButton("Speichern"); primaer(self.speichern_knopf)
         self.speichern_knopf.clicked.connect(self.dienst_speichern); self.gespeichert = QLabel(""); self.gespeichert.setWordWrap(True)
@@ -274,9 +356,16 @@ class Fenster(QMainWindow):
         self.status = QLabel(STATUS_TEXT["aus"]); self.status.setWordWrap(True)
         zeile.addWidget(self.start_knopf); zeile.addWidget(self.stopp_knopf); zeile.addWidget(self.status, 1)
         f2.addRow("Dienst", zeile)
-        for c in (self.modell, self.sprecher_wahl, self.stimme_wahl):
-            c.activated.connect(lambda _i, c=c: self.dienst_auswahl(c))
+        self.modell.activated.connect(lambda _i: self.dienst_auswahl(self.modell))
         lay.addWidget(g2)
+
+        # Vorlesen (0.1.34, Klick-Dummy „Chat & Vorlesen“): EINE feste Stimme für KAI, den Chat und das Heimnetz
+        self.vorlesen = VorlesenGruppe(self); lay.addWidget(self.vorlesen)
+        # Chat im Heimnetz (0.1.34, Klick-Dummy „Chat im Heimnetz“): Chat-Seite für den Browser im eigenen WLAN
+        self.heimnetz = HeimnetzDienst(self.cfg, engine_holen=self.chat_engine, sprecher_holen=self.sprecher_holen,
+                                       hoerer_holen=self.hoerer_holen, ram_gb=self.ram, protokoll=self.protokoll,
+                                       melden=self.bote.meldung.emit)
+        self.heimnetz_karte = HeimnetzGruppe(self.heimnetz, self.cfg, speichern, self.ram); lay.addWidget(self.heimnetz_karte)
 
         # Modelle auf diesem Mac — nur hier wird geladen
         gm = QGroupBox("Modelle auf diesem Mac"); vm = QVBoxLayout(gm)
@@ -308,10 +397,11 @@ class Fenster(QMainWindow):
         reiter.addTab(seite("Training", "Das Modell mit Beispielen aus KAI nachtrainieren — auf diesem Mac.", self.training), "Training", "training")
         # „Aufräumen“ (Peter 2026-11-22: „räum die Dokumente auf“): Ordner auf diesem Mac sortieren — erst Vorschlag, dann ausführen
         self.aufraeumen = AufraeumFenster(self.engine_bereit)
-        reiter.addTab(seite("Aufräumen", "Ordner oder Postfach von der KI sortieren lassen — erst ein Vorschlag, ausgeführt wird nur, was du bestätigst.",
-                            self.aufraeumen, breite=1400), "Aufräumen", "aufraeumen")
-        self.einstellungen_seite = seite("Einstellungen", "Geräte und was KAI auf diesem Mac benutzt. Änderungen am KAI-Dienst gelten erst nach "
-                                         "„Speichern“.", w)
+        s_aufr = seite("Aufräumen", self.aufraeumen.untertitel(), self.aufraeumen, rollen=False, breite=1400)   # jeder Schritt scrollt selbst
+        self.aufraeumen.untertitel_neu.connect(s_aufr.findChild(QLabel, "untertitel").setText)   # Untertitel je Quelle (Ordner | Postfach)
+        reiter.addTab(s_aufr, "Aufräumen", "aufraeumen")
+        self.einstellungen_seite = seite("Einstellungen", "Was diese App anbietet und benutzt. Änderungen am KAI-Dienst gelten erst nach "
+                                         "„Speichern“, alles andere sofort.", w)
         self.einstellungen_index = reiter.addTab(self.einstellungen_seite, "Einstellungen", "einstellungen", unten=True)
         self.auswahlen_fuellen()
         reiter.modus_gewaehlt.connect(self.aussehen_setzen)
@@ -332,6 +422,13 @@ class Fenster(QMainWindow):
         menu.addAction(a1); menu.addAction(a2); self.tray.setContextMenu(menu); self.tray.setToolTip("KAI KI"); self.tray.show()
         if self.cfg["verbindungen"]:
             self.starten()
+        # Stimme: „beim Start laden“ = gleich im Hintergrund laden; sonst nach 15 Minuten ohne Vorlesen wieder freigeben
+        if vorladen_an(self.cfg, self.ram):
+            self.sprecher_holen().vorladen_im_hintergrund()
+            QTimer.singleShot(300, self.vorlesen.zeichnen)
+        self._stimme_uhr = QTimer(self); self._stimme_uhr.timeout.connect(self.stimme_pruefen); self._stimme_uhr.start(60_000)
+        if self.heimnetz.e["an"]:
+            self.heimnetz.starten(); self.heimnetz_karte.zeichnen()
 
     def im_speicher(self) -> list[dict]:
         """Welche Modelle gerade im Arbeitsspeicher laufen (Aktivität): {name, rolle, pid}."""
@@ -346,10 +443,8 @@ class Fenster(QMainWindow):
         if self._chat_engine:
             dazu(self._chat_engine.modell_name, "Chat auf diesem Mac", self._chat_engine.proc)
         sp = getattr(self, "_sprecher", None)
-        if sp:
-            dazu("Chatterbox", "Sprechen", getattr(sp.chatterbox, "proc", None))
-            if getattr(sp, "_qwen", None):
-                dazu("Qwen3-TTS", "Sprechen", getattr(sp._qwen, "proc", None))
+        if sp and getattr(sp, "_qwen", None):
+            dazu("Qwen3-TTS", "Vorlesen (feste Stimme)", getattr(sp._qwen, "proc", None))
         h = getattr(self, "_hoerer", None)
         if h:
             dazu("Whisper", "Hören (Mikrofon, Stimmprobe)", getattr(h, "proc", None))
@@ -386,17 +481,25 @@ class Fenster(QMainWindow):
         return self._hoerer
 
     def sprecher_holen(self):
-        """EIN Sprecher (Wahl Chatterbox | Qwen3-TTS) für alle Verbindungen und den Chat-Reiter."""
-        if not getattr(self, "_sprecher", None):
-            self._sprecher = SprecherWahl(self.cfg, self.hoerer_holen)
-        return self._sprecher
+        """EINE feste Stimme (Männerstimme · Qwen3-TTS) für alle Verbindungen, den Chat und das Heimnetz — ein Exemplar, threadsicher."""
+        with self._sprecher_sperre:
+            if not getattr(self, "_sprecher", None):
+                self._sprecher = SprecherWahl(self.cfg, self.hoerer_holen, ram_gb=self.ram, melden=self.bote.meldung.emit)
+            return self._sprecher
+
+    def stimme_pruefen(self):
+        """Jede Minute: „beim Start laden“ aus → nach 15 Minuten ohne Vorlesen freigeben; Anzeige in Einstellungen → Vorlesen."""
+        sp = getattr(self, "_sprecher", None)
+        if sp:
+            sp.frei_geben_wenn_ruhig()
+        self.vorlesen.zeichnen()
 
     # ---------- Aussehen und Sprechen ----------
     def aussehen_setzen(self, modus: str, speichern_: bool = True):
         if speichern_:
             self.cfg["aussehen"] = modus; speichern(self.cfg)
         aussehen_anwenden(QApplication.instance(), modus)
-        self.reiter.symbole_auffrischen(modus)
+        self.reiter.symbole_auffrischen(modus); self.reiter.nav_hoehe()
         if hasattr(self.chat, "aussehen_auffrischen"):
             self.chat.aussehen_auffrischen()
 
@@ -422,17 +525,11 @@ class Fenster(QMainWindow):
                     if da(f"llm:{k}") or k == gew_modell]
         modelle_ = [(t + ("" if da(f"llm:{k}") else " — nicht auf dem Mac"), k) for t, k in modelle_]
         self._fuellen(self.modell, modelle_, gew_modell, "Weitere Modelle laden …")
-        gew_sp = entwurf.get("sprecher_modell", self.cfg.get("sprecher_modell", VORGABE_SPRECHER))
-        sp_da = lambda k: da("chatterbox" if k == "chatterbox" else "qwen-klon")  # noqa: E731
-        sprecher_ = [(SPRECHER_MODELLE[k][0] + ("" if sp_da(k) else " — nicht auf dem Mac"), k) for k in SPRECHER_MODELLE
-                     if sp_da(k) or k == gew_sp]
-        self._fuellen(self.sprecher_wahl, sprecher_, gew_sp, "Weitere Sprecher laden …")
-        gew_st = entwurf.get("sprecher_stimme", self.cfg.get("sprecher_stimme", VORGABE_STIMME))
-        self._fuellen(self.stimme_wahl, [(n, k) for k, n in STIMMEN.items()], gew_st, "Weitere Stimmen laden …")
-        qwen = self.sprecher_wahl.currentData() == "qwen3"
-        self.stimme_wahl.setEnabled(qwen)
-        self.sprecher_hilfe_setzen()
         self.dienst_stand()
+        if hasattr(self, "vorlesen"):
+            self.vorlesen.zeichnen()
+        if hasattr(self, "heimnetz_karte"):
+            self.heimnetz_karte.zeichnen()
         if hasattr(self, "chat"):
             self.chat.auswahlen_fuellen()
 
@@ -440,15 +537,12 @@ class Fenster(QMainWindow):
         """Eine Auswahl im KAI-Dienst wurde angeklickt: „Weitere … laden“ führt zu den Modellen, sonst nur Entwurf (bis „Speichern“)."""
         if combo.currentData() == self.WEITERE:
             self.auswahlen_fuellen(); self.zu_modellen(); return
-        self._entwurf = {"modell": self.modell.currentData(), "sprecher_modell": self.sprecher_wahl.currentData(),
-                         "sprecher_stimme": self.stimme_wahl.currentData()}
-        self.stimme_wahl.setEnabled(self.sprecher_wahl.currentData() == "qwen3")
-        self.sprecher_hilfe_setzen(); self.dienst_stand()
+        self._entwurf = {"modell": self.modell.currentData()}
+        self.dienst_stand()
 
     def dienst_geaendert(self) -> bool:
         e = getattr(self, "_entwurf", None) or {}
-        return any(e.get(k) is not None and e.get(k) != self.cfg.get(k, v) for k, v in
-                   (("modell", VORGABE_MODELL), ("sprecher_modell", VORGABE_SPRECHER), ("sprecher_stimme", VORGABE_STIMME)))
+        return e.get("modell") is not None and e.get("modell") != self.cfg.get("modell", VORGABE_MODELL)
 
     def dienst_stand(self) -> None:
         if self.dienst_geaendert():
@@ -462,9 +556,8 @@ class Fenster(QMainWindow):
     def dienst_speichern(self) -> None:
         e = getattr(self, "_entwurf", None) or {}
         alt = self.cfg.get("modell", VORGABE_MODELL)
-        for k in ("modell", "sprecher_modell", "sprecher_stimme"):
-            if e.get(k) is not None:
-                self.cfg[k] = e[k]
+        if e.get("modell") is not None:
+            self.cfg["modell"] = e["modell"]
         speichern(self.cfg); self._entwurf = None
         neu = self.cfg.get("modell", VORGABE_MODELL)
         if neu != alt and self.ablaeufe:
@@ -474,14 +567,6 @@ class Fenster(QMainWindow):
             self.gespeichert.setText("")
         ton(self.gespeichert, "gruen")
         self.auswahlen_fuellen(); self.modellliste.zeichnen()
-
-    def sprecher_hilfe_setzen(self):
-        qwen = self.sprecher_wahl.currentData() == "qwen3"
-        art = ("Qwen3-TTS (Alibaba, frei nutzbar): spricht mit der Stimmprobe aus KAI; ohne Probe mit der eingebauten Männer- "
-               "oder Frauenstimme." if qwen else "Chatterbox: spricht mit der Stimmprobe aus KAI, ohne Probe mit seiner eigenen Stimme.")
-        self.sprecher_hilfe.setText("Gilt für Lieferscheine lesen, den KI-Chat in KAI, Vorlesen und das Mikrofon in KAI. " + art
-                                    + " Zur Wahl steht nur, was auf dem Mac liegt (sonst „Weitere … laden“). Der Chat in dieser App hat "
-                                    "oben und unten seine eigene Wahl.")
 
     def zu_modellen(self) -> None:
         """„Weitere … laden“: zu Einstellungen → Modelle auf diesem Mac."""
@@ -512,14 +597,8 @@ class Fenster(QMainWindow):
             wer.append("KAI-Dienst")
         if mid == f"llm:{self.chat_modell_key()}":
             wer.append("Chat")
-        e = chat_stimme(chat_stimme_vorgabe(self.cfg))
-        if mid in braucht(e):
-            wer.append("Chat (Stimme)")
-        sp = self.cfg.get("sprecher_modell", VORGABE_SPRECHER)
-        if (sp == "chatterbox" and mid == "chatterbox") or (sp == "qwen3" and mid == "qwen-klon"):
-            wer.append("KAI (Sprechen)")
-        if sp == "qwen3" and mid == "qwen-entwurf":
-            wer.append("KAI (eingebaute Stimme)")
+        if mid in stimme_braucht():                    # feste Stimme: KAI, Chat und Heimnetz (Chatterbox wird nicht mehr benutzt)
+            wer.append("Vorlesen" if mid == "qwen-klon" else "Vorlesen (Stimme einmal erzeugen)")
         if mid == "whisper":
             wer.append("Mikrofon")
         return wer
@@ -548,15 +627,19 @@ class Fenster(QMainWindow):
     def chat_engine(self) -> Engine:
         """Engine für den Chat: die des KAI-Dienstes, wenn sie dasselbe Modell rechnet, sonst eine eigene (zweiter Anschluss).
         Startet nicht selbst — das macht der Chat beim ersten Senden."""
-        key = self.chat_modell_key()
-        if self.engine and self.engine.modell_key == key:
-            return self.engine
-        if self._chat_engine and self._chat_engine.modell_key == key:
+        with self._chat_sperre:
+            key = self.chat_modell_key()
+            if self.engine and self.engine.modell_key == key:
+                return self.engine
+            if self._chat_engine and self._chat_engine.modell_key == key:
+                return self._chat_engine
+            if self._chat_engine:
+                self._chat_engine.stoppen()
+            # ohne KAI-Dienst (z. B. Mac zu Hause, Chat im Heimnetz) darf das Chat-Modell so viele Fragen gleichzeitig rechnen wie der
+            # Arbeitsspeicher trägt; neben dem KAI-Modell eine
+            plaetze = parallel_plaetze(self.ram) if self.engine is None else 1
+            self._chat_engine = Engine(key, melden=self.bote.meldung.emit, plaetze=plaetze, port=PORT_CHAT, pid_datei=PID_CHAT)
             return self._chat_engine
-        if self._chat_engine:
-            self._chat_engine.stoppen()
-        self._chat_engine = Engine(key, melden=self.bote.meldung.emit, plaetze=1, port=PORT_CHAT, pid_datei=PID_CHAT)
-        return self._chat_engine
 
     def engine_bereit(self):
         """Für „Aufräumen“: eine laufende Engine (KAI-Dienst oder Chat) oder None."""
@@ -664,10 +747,17 @@ class Fenster(QMainWindow):
         self.show(); self.raise_(); self.activateWindow()
 
     def beenden(self):
+        self.beim_beenden()
+        QApplication.quit()
+
+    def beim_beenden(self):
+        """App beenden (Menü „Beenden“, Cmd+Q, Abmelden): Abläufe, Laden, Chat-Modell, Heimnetz und Stimme beenden."""
         self.anhalten(); self.lader.anhalten()
         if self._chat_engine:
             self._chat_engine.stoppen()
-        QApplication.quit()
+        self.heimnetz.stoppen()
+        if getattr(self, "_sprecher", None):
+            self._sprecher.stoppen()
 
     def closeEvent(self, ev):          # Fenster schließen = im Hintergrund weiterarbeiten
         ev.ignore(); self.hide()
@@ -714,7 +804,7 @@ def main():
     app.setQuitOnLastWindowClosed(False)
     app.setApplicationDisplayName("KAI KI")
     f = Fenster(); f.show()
-    app.aboutToQuit.connect(f.anhalten)    # Cmd+Q / Abmelden: das Rechenprogramm mit beenden (lief sonst weiter)
+    app.aboutToQuit.connect(f.beim_beenden)    # Cmd+Q / Abmelden: Rechenprogramm, Heimnetz und Stimme mit beenden (liefen sonst weiter)
     sys.exit(app.exec())
 
 

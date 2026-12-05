@@ -107,7 +107,12 @@ def test_antwort_der_ki_pruefen():
 def test_eintrag_aus_antwort_unklar_bleibt_vorschlag():
     d = {"pfad": "Unter/scan.pdf", "groesse": 1, "geaendert": 0, "art": "PDF"}
     e = af.eintrag_aus_antwort(d, {"ordner": "Rechnungen/2026", "name": "2026-10 Telekom Rechnung", "grund": "g"})
-    assert e["status"] == "vorschlag" and e["verschieben"] and not e["umbenennen"] and e["name"] == "2026-10 Telekom Rechnung"
+    # ab 0.1.34 (Festlegung 05.12.2026): schlägt die KI einen Namen vor, ist „neuer Name“ vorgewählt
+    assert e["status"] == "vorschlag" and e["verschieben"] and e["umbenennen"] and e["name"] == "2026-10 Telekom Rechnung"
+    ohne = af.eintrag_aus_antwort(d, {"ordner": "Rechnungen/2026", "name": "scan", "grund": "g"})       # gleicher Name = kein neuer
+    assert ohne["name"] == "" and not ohne["umbenennen"]
+    unklar = af.eintrag_aus_antwort(d, {"ordner": None, "name": "Irgendwas", "grund": ""})
+    assert unklar["status"] == "unklar" and not unklar["umbenennen"] and not unklar["verschieben"]
     assert af.eintrag_aus_antwort(d, {"ordner": None, "name": None, "grund": ""})["status"] == "unklar"
     assert not af.eintrag_aus_antwort(d, {"ordner": None, "name": None, "grund": ""})["verschieben"]
     bleibt = af.eintrag_aus_antwort(d, {"ordner": "Unter", "name": "scan", "grund": ""})

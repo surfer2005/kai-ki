@@ -30,6 +30,63 @@ ab 0.1.22 auch von **E-Mail-Postfächern** (iCloud, web.de, Outlook.com/Live, an
 Quelle liegt im KAI-Repo unter `edge/kai-ki/` und wird hierher gespiegelt. Release: Version in `kai_ki/__init__.py`
 anheben, Tag `vX.Y.Z` pushen → GitHub baut die App (macOS arm64) und legt das Release an.
 
+## Feste Stimme zum Vorlesen (0.1.34)
+
+Peter 2026-12-05, Klick-Dummy „KAI KI · Aufräumen, Chat und Vorlesen“ (Reiter „Chat & Vorlesen“): es gibt nur noch EINE Stimme —
+**Männerstimme · Qwen3-TTS** (eingebaute Stimme „maennlich“, `sprecher_wahl.py`). Sie spricht alles: „Vorlesen“ im Chat der App, im
+Chat im Heimnetz und jeden Sprechauftrag aus KAI (auch die Erklärvideos). Was ein Auftrag aus KAI an Sprecher, Stimme oder Stimmprobe
+mitschickt, wird nicht benutzt — das steht in der Aktivität („Sprechauftrag …: … nicht benutzt“) und in `sprecher-qwen/sprecher-qwen.log`.
+Es wird nie umgeladen; ein Exemplar für die ganze App, alle Wege laufen nacheinander über dessen Sperre.
+
+- **Chat:** die Leiste unten („Jede Antwort vorlesen“, Auswahl „Stimme“, Stimmprobe) ist entfallen. „Vorlesen“ steht unter **jeder**
+  Antwort (Lautsprecher + „Vorlesen“, daneben Modell und Dauer) — wie im KI-Chat in KAI; noch einmal klicken hält an, während des
+  Sprechens steht „wird gesprochen …“. Die Frage steht als Sprechblase rechts.
+- **Einstellungen → „Vorlesen · für KAI und den Chat“:** Stimme (fest), Schalter **„Stimme beim Start laden“** und Zustand
+  („geladen · bereit“, „nicht geladen · lädt beim ersten Vorlesen“, „wird geladen …“, „liegt nicht auf dem Mac“).
+  **An** = beim Start der App im Hintergrund laden (samt einmal erzeugter Männerstimme), bleibt im Speicher (etwa 4 GB).
+  **Aus** = erst beim ersten Vorlesen laden und nach **15 Minuten ohne Vorlesen** wieder freigeben (Dienst beendet; geprüft jede Minute).
+  Vorgabe nach Arbeitsspeicher: **ab 24 GB an, darunter aus** (`vorlesen_vorladen`, gemerkt, sobald umgestellt).
+- Die Auswahlen „Sprecher“/„Eingebaute Stimme“ im KAI-Dienst sind weg; ältere Einstellungen `sprecher_modell`/`sprecher_stimme`/
+  `chat_stimme_wahl` wirken nicht mehr. In „Modelle auf diesem Mac“ steht bei Qwen3-TTS „Vorlesen“ unter „Benutzt von“; Chatterbox
+  benutzt niemand mehr (kann entfernt werden — die App löscht nichts selbst). Ein Ablauf, der anhält (KAI-Dienst „Anhalten“), beendet die
+  Stimme nicht mehr — sie gehört der App; „Beenden“ beendet sie.
+- Prüfungen: `tests/test_sprecher_wahl.py` (Vorgabe nach Arbeitsspeicher, Freigabe nach 15 Minuten mit gespielter Uhr, Vorgaben aus KAI
+  werden vermerkt), `tests/test_verlauf.py` (Vorlesen unter jeder Antwort), `tests/test_heimnetz_fenster.py` (Einstellungen).
+
+## Chat im Heimnetz (0.1.34)
+
+Für einen Mac **ohne** KAI-Verbindung (z. B. beim Chef zu Hause): die App bietet im eigenen WLAN eine Chat-Seite für den Browser an —
+an jedem Rechner, Tablet oder Handy. Klick-Dummy Reiter „Chat im Heimnetz“. Einstellungen → **„Chat im Heimnetz“** (Vorgabe aus):
+
+- **Chat-Seite anbieten** (Schalter mit Stand „läuft · n Geräte angemeldet“ bzw. „aus“), **Adresse im Heimnetz** = Bonjour-Name des Macs
+  (`scutil --get LocalHostName` + `.local`) und seine IP, **Anschluss** (Vorgabe 8080).
+- **Antworten kommen von:** eigenes Modell (das Antwort-Modell des Chats der App, startet bei Bedarf; ohne KAI-Dienst so viele Fragen
+  gleichzeitig, wie der Arbeitsspeicher trägt) oder **Jan.ai** (Adresse, Vorgabe `http://127.0.0.1:1337/v1`, API-Schlüssel im
+  Schlüsselbund unter `de.bsb.kai-ki.heimnetz`, „Prüfen“ = `GET /v1/models`, danach Modell wählen). Jan nur hier — nicht im Chat der App und
+  nicht für Aufträge aus KAI.
+- **Anmeldung:** „Je Person“ (Vorgabe; Zugänge mit Name + Kennwort, „Kennwort ändern“ — dort auch „Zugang entfernen …“ — und
+  „+ Zugang“; Gespräche je Zugang getrennt) · „Ein Kennwort für alle“ (alle sehen dieselben Gespräche) · „Ohne Kennwort“ (gelber Hinweis:
+  jeder im WLAN kann fragen). Kennwörter nur als scrypt-Hash mit Salz (`heimnetz/zugaenge.json`, nur für den Benutzer lesbar), Sitzung als
+  Cookie (HttpOnly, SameSite=Strict, mit HTTPS Secure; gespeichert nur die Prüfsumme), „angemeldet bleiben“ 30 Tage, sonst bis der Browser
+  schließt. Nach 5 falschen Kennwörtern ist das Gerät 15 Minuten gesperrt. Kennwort geändert / Art gewechselt → alle betroffenen Geräte
+  melden sich neu an.
+- **Gleichzeitig:** höchstens so viele Fragen wie das Modell Plätze hat (Arbeitsspeicher, wie beim KAI-Dienst), weitere sehen „wartet …“.
+- **Mikrofon:** ohne HTTPS gibt es auf der Seite keinen Mikrofon-Knopf (Hinweis: Diktieren des Geräts nutzen). Schalter **„HTTPS
+  einschalten“**: die App erzeugt mit `openssl` eine eigene kleine Zertifizierungsstelle (10 Jahre, per Name Constraints nur für `.local`
+  und private Adressen gültig) und ein Server-Zertifikat für diesen Mac (397 Tage, neu bei anderer IP). Über einfaches HTTP gibt es dann nur
+  noch `/einrichten` (Anleitung), `/zertifikat.cer` und `/profil.mobileconfig` (iPhone/iPad) — alles andere wird auf HTTPS umgeleitet;
+  beides läuft auf demselben Anschluss (das erste Byte entscheidet). Die Einstellungen zeigen dazu einen **QR-Code** auf die
+  Einrichtungsseite (eigener QR-Erzeuger `heimnetz_qr.py`, ohne Zusatzpaket). Mit HTTPS erkennt der Mac das Gesprochene (Whisper).
+- **Seite** (`heimnetz_seite.py`, alles eingebettet, Content-Security-Policy mit Nonce, Farben aus `aussehen.py`, hell/dunkel nach dem
+  Gerät, am Handy klappt die Gesprächsliste ein): Anmelden, Gespräche mit „+ Gespräch“, Antwort beim Schreiben (Server-Sent Events),
+  „Vorlesen“ unter jeder Antwort (Ton als WAV vom Mac, feste Stimme), „Abmelden“.
+- **Sicherheit:** nur Anfragen aus dem eigenen Netz (private, Loopback- und Link-Local-Adressen; eine Portfreigabe im Router ist nicht
+  gedacht), feste Wege ohne Dateiauslieferung, Anfragen begrenzt (64 KB, Mikrofon 8 MB, Frage 8.000 Zeichen), jede Änderung braucht den
+  Kopf `X-KAI-KI: 1` (gegen fremde Seiten), Gespräche unter `heimnetz/gespraeche/<Zugang>/`.
+- Prüfungen: `tests/test_heimnetz.py` (echter Server auf 127.0.0.1: drei Anmeldearten, falsches Kennwort und Sperre, Gespräche je Zugang
+  getrennt, Streaming mit gespieltem Modell bzw. gespieltem Jan.ai, Vorlesen, Größenbegrenzung, kein Zugriff ohne Sitzung, nur eigenes
+  Netz, HTTPS mit Profil, QR-Code), `tests/test_heimnetz_fenster.py`.
+
 ## Aktivität springt nicht mehr beim Reiterwechsel (0.1.33)
 
 Peter 2026-12-03: „Wenn bei der App zwischen Token und Meldungen hin und her gewechselt wird, dann wird das Bild kleiner und größer.“
@@ -146,7 +203,7 @@ Peter 2026-12-02: „optisch schöner, ähnlich der Claude-App … auch den Hell
   Fusion-Stil, damit die App auf jedem Mac gleich aussieht und dem Modus vollständig folgt.
 - **Zweiter Sprecher Qwen3-TTS** (Alibaba, Apache 2.0, Deutsch) über mlx-audio 0.6.6 (Apples MLX, eigene Umgebung unter
   `sprecher-qwen/`, Modell `mlx-community/Qwen3-TTS-12Hz-1.7B-Base-bf16`, gut 4,5 GB beim ersten Mal; für die eingebauten Stimmen
-  einmal das VoiceDesign-Modell, weitere 4,5 GB). Wahl unter „Gerät“ → „Sprechen“
+  einmal das VoiceDesign-Modell, weitere 4,5 GB). Wahl bis 0.1.33 unter „Gerät“ → „Sprechen“; ab 0.1.34 fest (s. „Feste Stimme zum Vorlesen“)
   (`sprecher_modell`: chatterbox | qwen3); ein Sprechauftrag aus KAI kann ihn vorgeben (`sprecher`, KAI ab 2026-12-02).
   - Mit Stimmprobe: Qwen3-TTS bildet sie nach; den gesprochenen Text der Probe schreibt der Hörer (Whisper) einmal mit, gemerkt je Probe.
   - Ohne Stimmprobe: eingebaute **Männer- oder Frauenstimme** (`sprecher_stimme` bzw. `stimme_art` aus KAI) — einmal aus einer
@@ -155,12 +212,67 @@ Peter 2026-12-02: „optisch schöner, ähnlich der Claude-App … auch den Hell
 - Prüfungen: `tests/test_aussehen.py`, `tests/test_sprecher_wahl.py`; die Fenstertests laufen auch unter Linux mit
   `KAI_KI_FENSTER=1 QT_QPA_PLATFORM=offscreen`.
 
+## Aufräumen in Schritten (0.1.34)
+
+Peter 2026-12-05: neu gestaltet nach dem abgestimmten Klick-Dummy („Aufräumen · Ordner“ und „Aufräumen · Postfach“) — statt einer
+langen Seite Schritte als nummerierte Chips, je Schritt nur sein Inhalt. Logik, Sicherheitsregeln, Protokoll und Rückgängig sind
+unverändert (`aufraeumen.py`, `postfach.py`); neu ist vor allem die Oberfläche (`aufraeumfenster.py`).
+
+**Ordner auf dem Mac:** ① Auswählen › ② Vorschlag prüfen › ③ Erledigt & Verlauf
+- ① **Startordner** (wird gemerkt, auch ohne Vorschlag) und je Ordner **eine Rolle** als Umschalter: **Aufräumen** (diese Dateien
+  werden einsortiert — vorher Häkchen „Aufräumen“) · **Ablage** (hierhin darf einsortiert werden) · **Nicht anfassen** (die KI sieht ihn
+  gar nicht — vorher „Kein Ziel“). Die losen Dateien im Startordner haben nur Aufräumen · Nicht anfassen und stehen vorbelegt auf
+  Aufräumen, wenn noch nichts gemerkt ist. Unterordner erben die Rolle (grau). Darunter EIN Satz („14 Dateien aus … werden in 7
+  Ablage-Ordner einsortiert · nicht angefasst: …“), rechts „So läuft es ab“, die Sicherheits-Chips, „Genauer einstellen ›“ (Inhalt
+  lesen, PDF-Seiten, höchstens … Dateien, Unterordner) und die **geschätzte Dauer**. Unten fest: „N Dateien werden vorgeschlagen“ und
+  **Vorschlag erstellen** — ist der Knopf gesperrt, steht der Grund daneben (kein Startordner, kein „Aufräumen“, Modell läuft nicht …).
+  „Ganzer Ordner ohne Auswahl“ (0.1.20) gibt es damit nicht mehr: mindestens ein „Aufräumen“ ist nötig.
+- ② Während die KI liest: „Die KI liest … 7 von 14 · <Datei> · noch etwa 40 s“ mit Balken und **Anhalten**; fertige Vorschläge stehen
+  schon da. Oben **Kacheln mit Zahl als Filter** (Dateien · einsortieren · neue Namen · doppelt · unklar). Der Vorschlag ist **nach
+  Zielordner gruppiert** („neuer Ordner“, „Ordner umbenennen“ im Gruppenkopf), „Nicht zugeordnet“ steht oben (je Datei „— Ordner wählen —“),
+  „Doppelt“ unten. Je Zeile: Häkchen **ausführen** (aus = mit dieser Datei passiert gar nichts), alter Pfad, **neuer Name** (vorgewählt,
+  wenn die KI einen vorschlägt — Festlegung 05.12.2026; bis 0.1.33 aus), rechts Ziel mit **Begründung**, Stift zum Ändern (Doppelklick
+  geht auch). Häkchen im Gruppenkopf = alle der Gruppe an/aus (z. B. Kachel „doppelt“ → keine Kopie anfassen). Unten fest:
+  „12 von 14 ausgewählt · 10 bekommen einen neuen Namen“, **Zurück**, **Ausführen** (mit Rückfrage).
+- ③ Ergebnis in Klartext („12 Dateien einsortiert · 2 neue Ordner angelegt … · 2 unklare liegen weiter in … · „…“ ist jetzt leer und
+  bleibt stehen“) statt eines Textfensters, **Verlauf** aller Läufe: nur der **neueste offene** Lauf lässt sich zurücknehmen, ältere
+  sind ausgegraut („Erst die neueren Läufe zurücknehmen“), zurückgenommene tragen „zurückgenommen“. „Noch zu tun“ springt zu den
+  unklaren Dateien, „Neuer Lauf“ zurück zu ①.
+- Geschätzte Dauer: Anzahl × Sekunden je Eintrag, gemessen an den letzten 5 Vorschlägen auf diesem Mac (`aufraeumen/tempo.json`),
+  sonst 5 s je Datei mit Inhalt, 1 s ohne, 5 s je Mail.
+
+**Postfach:** ① Konto › ② Auswählen › ③ Vorschlag prüfen › ④ Erledigt & Verlauf
+- ① Anbieter-Kacheln **iCloud · web.de · Gmail (neu) · Outlook.com · Anderer Server**, je Anbieter eine nummerierte Anleitung und die
+  Felder, rechts **Prüfen und verbinden**. Verbundene Postfächer stehen darüber (Auswählen · Ändern … · Entfernen).
+- ② Konto als Zeile („iCloud · verbunden · 8 Ordner“, **Konto wechseln**), Ordner als Chips mit **verständlichen Namen** und Anzahl
+  (INBOX → „Posteingang“; Sonderordner wie Papierkorb, Spam, Gesendet, Entwürfe, bei Gmail auch „Alle Nachrichten“, „Markiert“,
+  „Wichtig“ sind **nie Quelle und nie Ziel**), **Welche Mails?** letzte 30 Tage · letzte 90 Tage (Vorgabe) · letztes Jahr · alle,
+  Schalter „Ungelesene nicht anfassen“, „höchstens … Mails“, „Genauer einstellen ›“ (.eml-Kopie, älteste zuerst). Rechts „Wohin darf
+  einsortiert werden?“ mit den Ordnern des Postfachs. Unten „41 Mails aus „Posteingang“, letzte 90 Tage“ — gezählt im Hintergrund (nur
+  lesen: EXAMINE + SEARCH), die Anzahl je Ordner über IMAP STATUS.
+- ③/④ wie bei den Ordnern; je Zeile Betreff, „Absender · Datum“, rechts Ziel und Begründung; Kacheln Mails · einsortieren · neue
+  Ordner · doppelt · unklar.
+
+**Gmail** (imap.gmail.com, Port 993, SSL): Google nimmt per IMAP ein **App-Passwort**: im Google-Konto unter „Sicherheit“ die
+Bestätigung in zwei Schritten einschalten → „App-Passwörter“ (<https://myaccount.google.com/apppasswords>) → Name „KAI KI“ → das
+angezeigte Passwort einfügen (die Leerzeichen der Vierergruppen entfernt die App). In Gmail sind Ordner „Labels“: Verschieben nimmt die
+Mail aus dem Posteingang und gibt ihr das Label des Zielordners. Erkannt werden die Sonderordner über ihre SPECIAL-USE-Kennzeichen
+(\All, \Trash, \Junk, \Sent, \Drafts, \Flagged, \Important) und den Namen „[Gmail]“/„[Google Mail]“ — unabhängig von der Sprache.
+
+Für app.py (Seite „Aufräumen“): der Untertitel hängt jetzt an der Quelle — `AufraeumFenster.untertitel()` und das Signal
+`untertitel_neu`. Die Leiste unten bleibt sichtbar, weil nur der Inhalt eines Schritts scrollt.
+
+Prüfungen: `tests/test_aufraeumen_fenster.py`, `tests/test_aufraeumen_postfach_fenster.py` (Schritte, Rollen, Gruppen, Verlauf, Gmail),
+`tests/test_aufraeumen_auswahl.py` (Kacheln, Gruppen, Häkchen „ausführen“, Verlauf-Zusammenfassung, Dauer), `tests/test_postfach.py`
+(Gmail, Sonderordner, Anzahl, Zählen).
+
 ## Reiter „Aufräumen“ (ab 0.1.20)
 
 Ordner auf diesem Mac sortieren lassen (Peter 2026-11-22: „Könnte ich meiner KI sagen: räum die Dokumente auf?“). Alles läuft
-auf dem Mac, nichts geht ins Netz. **Zum Ausprobieren erst eine Kopie eines Ordners nehmen.**
+auf dem Mac, nichts geht ins Netz. **Zum Ausprobieren erst eine Kopie eines Ordners nehmen.** Bedienung seit 0.1.34: siehe
+„Aufräumen in Schritten“ oben — die Abschnitte hier beschreiben die Regeln.
 
-1. Im Reiter „Gerät“ das Modell starten (ohne laufendes Modell macht der Reiter nichts).
+1. Das Modell muss laufen: Einstellungen → KAI-Dienst → Starten (ohne laufendes Modell macht der Reiter nichts).
 2. **Ordner wählen …** — z. B. Dokumente, Downloads, ein Ordner in iCloud Drive oder auf einem USB-Stick. Nicht erlaubt: der ganze
    Benutzerordner, die Festplatte, System-/Programmordner, die Library (außer iCloud Drive / Cloud-Speicher), der Datenordner der App.
 3. **Vorschlag erstellen** — die App liest je Datei Name, Typ, Größe, Datum und den Inhalt (PDF: Textebene, sonst Apples
@@ -231,7 +343,7 @@ E-Mail-Konto wird direkt verbunden (IMAP), die KI auf diesem Mac schlägt je Mai
 Schnellfilter, Häkchen „Verschieben“ im Listenkopf), Protokoll und Rückgängig sind dieselben wie bei den Dateien; Mails werden nur
 verschoben, nie umbenannt.
 
-1. Im Reiter „Gerät“ das Modell starten.
+1. Das Modell muss laufen: Einstellungen → KAI-Dienst → Starten.
 2. **Konto hinzufügen …** → Anbieter, Adresse, Anmeldung (siehe unten) → **Prüfen und speichern**: die App meldet sich einmal an und
    liest die Ordnerliste. Erst wenn das klappt, wird das Konto gespeichert.
 3. **Ordner im Konto** wählen (Vorgabe INBOX), dazu „höchstens … Mails“ (Vorgabe 300), neueste oder älteste zuerst, wahlweise nur die
@@ -357,8 +469,8 @@ Mengen ab 100.000 werden gerundet gesprochen. Gilt für alles, was der Mac spric
 
 Reiter „Chat“: Fragen direkt an das Modell auf diesem Mac — ohne KAI und ohne Netz, die Antwort erscheint beim Schreiben.
 Eingabe wie in KAI: „+“ hängt ein Bild oder PDF an (erste Seite, mit Texterkennung), 🎙 nimmt die Frage auf (Whisper auf dem Mac,
-ab 0.1.10; macOS fragt beim ersten Mal nach dem Mikrofon), „🔊 Vorlesen“ bzw. das Häkchen „Antworten vorlesen“ spricht Antworten
-mit Chatterbox (eigene Stimmprobe wählbar). Das Modell muss im Reiter „Gerät“ gestartet sein. Den
+ab 0.1.10; macOS fragt beim ersten Mal nach dem Mikrofon), ab 0.1.34 steht unter jeder Antwort „Vorlesen“ (feste Männerstimme · Qwen3-TTS, s. „Feste Stimme zum
+Vorlesen“). Das Modell startet beim ersten Senden von selbst. Den
 Chat mit Mikrofon und KAI-Daten (nur Admin) gibt es in KAI unter Informationen → KI-Chat; dafür holt die App die Aufträge
 bei KAI ab (Chat ab 0.1.7, Mikrofon/Whisper ab 0.1.8).
 

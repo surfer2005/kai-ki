@@ -12,12 +12,15 @@ FARBEN = {
         "linie": "#DCD7C8", "linie_stark": "#C7C0AC", "text": "#17211F", "leise": "#57625A", "blass": "#8B948C",
         "primaer": "#1F6E5C", "primaer_hover": "#154E41", "primaer_text": "#FFFFFF", "primaer_weich": "#DCEBE4",
         "gruen": "#3F7A45", "rot": "#A8402A", "gelb": "#7A5512", "blau": "#2F6083",
+        # weiche Töne für Plaketten und Rollen (KAI --tone-*-bg), Knopf der Schalter
+        "gruen_weich": "#E1EEE0", "gelb_weich": "#F1E6D2", "rot_weich": "#F3DED7", "blau_weich": "#DCE7EE", "schalterknopf": "#FFFFFF",
     },
     "dunkel": {
         "bg": "#101613", "leiste": "#0C110F", "flaeche": "#161D1A", "flaeche2": "#212B26", "flaeche3": "#2A3530",
         "linie": "#2B342E", "linie_stark": "#3A453D", "text": "#ECE8DC", "leise": "#AFB7AC", "blass": "#71786F",
         "primaer": "#54BC9F", "primaer_hover": "#7ACDB4", "primaer_text": "#10241D", "primaer_weich": "#1D3B33",
         "gruen": "#7DBE84", "rot": "#E08A73", "gelb": "#D9AE5F", "blau": "#7FB1D6",
+        "gruen_weich": "#20341F", "gelb_weich": "#3A2E17", "rot_weich": "#3A211B", "blau_weich": "#1C2E38", "schalterknopf": "#ECE8DC",
     },
 }
 MODI = ("hell", "system", "dunkel")
@@ -42,6 +45,10 @@ SYMBOLE = {
     "extern": '<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
     "datei": '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/>',
     "aktivitaet": '<path d="M3 12h4l3-7 4 14 3-7h4"/>',
+    "mail": '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>',
+    "haken": '<path d="M5 12l5 5L20 7"/>',
+    "stift": '<path d="M4 20h4L19 9l-4-4L4 16z"/>',
+    "erledigt": '<circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/>',
     "einstellungen": '<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>',
 }
 
@@ -207,6 +214,77 @@ def stylesheet(n: str) -> str:
     QToolButton[modus]:hover {{ background: {c['flaeche3']}; }}
     QToolButton[modus][an="true"] {{ background: {c['flaeche']}; border: 1px solid {c['linie']}; }}
     QLabel#statuspunkt {{ font-size: 15px; }}
+    /* ---- Aufräumen (0.1.34, Klick-Dummy 05.12.2026): Quelle, Schritte, Karten, Rollen, Kacheln, Gruppen, Leiste unten ---- */
+    QLabel#auf_untertitel {{ color: {c['leise']}; font-size: 13px; }}
+    QFrame#quellleiste {{ background: {c['flaeche2']}; border: 1px solid {c['linie']}; border-radius: 10px; }}
+    QFrame#quellleiste QPushButton {{ border: none; border-radius: 8px; padding: 6px 16px; background: transparent; color: {c['leise']};
+                   font-weight: 600; }}
+    QFrame#quellleiste QPushButton:hover {{ background: {c['flaeche3']}; }}
+    QFrame#quellleiste QPushButton:checked {{ background: {c['flaeche']}; color: {c['text']}; border: none; }}
+    QFrame#schritt {{ background: {c['flaeche']}; border: 1px solid {c['linie_stark']}; border-radius: 15px; }}
+    QFrame#schritt:hover {{ background: {c['flaeche2']}; }}
+    QFrame#schritt[zustand="an"] {{ border: 1px solid {c['primaer']}; }}
+    QLabel#schrittnr {{ background: {c['flaeche2']}; color: {c['leise']}; border-radius: 11px; font-size: 12px; font-weight: 600; }}
+    QLabel#schrittnr[zustand="an"] {{ background: {c['primaer']}; color: {c['primaer_text']}; }}
+    QLabel#schrittnr[zustand="fertig"] {{ background: {c['primaer_weich']}; color: {c['primaer']}; }}
+    QLabel#schritttext {{ color: {c['leise']}; font-weight: 600; }}
+    QLabel#schritttext[zustand="an"] {{ color: {c['text']}; }}
+    QLabel#schrittpfeil {{ color: {c['blass']}; }}
+    QFrame#karte {{ background: {c['flaeche']}; border: 1px solid {c['linie']}; border-radius: 12px; }}
+    QLabel#kartentitel {{ font-size: 14px; font-weight: 700; }}
+    QLabel#klein {{ color: {c['leise']}; font-size: 12px; }}
+    QLabel#pfad {{ background: {c['flaeche2']}; border-radius: 7px; padding: 5px 10px; }}
+    QLabel#zusammen {{ background: {c['primaer_weich']}; border-radius: 10px; padding: 10px 14px; font-weight: 500; }}
+    QFrame#sicher {{ background: {c['flaeche2']}; border-radius: 9px; }}
+    QFrame#sicher QLabel {{ color: {c['leise']}; font-size: 12px; }}
+    QPushButton[link="true"] {{ border: none; background: transparent; color: {c['primaer']}; font-weight: 600; padding: 2px 0; }}
+    QPushButton[link="true"]:hover {{ background: transparent; text-decoration: underline; }}
+    QPushButton[link="true"]:disabled {{ color: {c['blass']}; background: transparent; }}
+    QPushButton[gross="true"] {{ padding: 9px 20px; font-size: 14px; font-weight: 600; }}
+    QTreeWidget#rollenbaum {{ border: none; background: transparent; }}
+    QTreeWidget#rollenbaum::item {{ border-bottom: 1px solid {c['flaeche2']}; padding: 2px 0; }}
+    QTreeWidget#rollenbaum::item:selected, QTreeWidget#rollenbaum::item:hover {{ background: transparent; color: {c['text']}; }}
+    QTreeWidget#rollenbaum QHeaderView::section {{ background: transparent; color: {c['leise']}; font-size: 11px; font-weight: 600;
+                   border: none; border-bottom: 1px solid {c['linie']}; padding: 6px 8px; }}
+    QFrame#wahl {{ background: {c['flaeche']}; border: 1px solid {c['linie_stark']}; border-radius: 8px; }}
+    QFrame#wahl QPushButton {{ border: none; border-right: 1px solid {c['linie']}; border-radius: 0; background: transparent;
+                   color: {c['leise']}; font-size: 12px; font-weight: 600; padding: 5px 10px; }}
+    QFrame#wahl QPushButton[pos="erst"] {{ border-top-left-radius: 7px; border-bottom-left-radius: 7px; }}
+    QFrame#wahl QPushButton[pos="letzt"] {{ border-right: none; border-top-right-radius: 7px; border-bottom-right-radius: 7px; }}
+    QFrame#wahl QPushButton:hover {{ background: {c['flaeche2']}; }}
+    QFrame#wahl QPushButton[wahl="auf"]:checked {{ background: {c['primaer']}; color: {c['primaer_text']}; }}
+    QFrame#wahl QPushButton[wahl="ablage"]:checked {{ background: {c['blau_weich']}; color: {c['blau']}; }}
+    QFrame#wahl QPushButton[wahl="nie"]:checked {{ background: {c['flaeche3']}; color: {c['text']}; }}
+    QFrame#wahl QPushButton:disabled {{ color: {c['blass']}; }}
+    QFrame#filterkachel, QFrame#anbieterkachel {{ background: {c['flaeche']}; border: 1px solid {c['linie']}; border-radius: 12px; }}
+    QFrame#anbieterkachel {{ border: 1px solid {c['linie_stark']}; border-radius: 10px; }}
+    QFrame#filterkachel:hover, QFrame#anbieterkachel:hover {{ background: {c['flaeche2']}; }}
+    QFrame#filterkachel[an="true"], QFrame#anbieterkachel[an="true"] {{ border: 2px solid {c['primaer']}; }}
+    QLabel#kachelzahl {{ font-size: 20px; font-weight: 700; }}
+    QLabel#anbietername {{ font-weight: 600; }}
+    QFrame#gruppe {{ background: {c['flaeche']}; border: 1px solid {c['linie']}; border-radius: 12px; }}
+    QFrame#gruppenkopf {{ background: {c['flaeche2']}; border: none; border-top-left-radius: 11px; border-top-right-radius: 11px; }}
+    QLabel#gruppentitel {{ font-size: 14px; font-weight: 700; }}
+    QFrame#vzeile {{ background: transparent; border: none; border-top: 1px solid {c['flaeche2']}; }}
+    QFrame#vzeile:hover {{ background: {c['bg']}; }}
+    QLabel#betreff, QCheckBox#neuername {{ font-weight: 600; }}
+    QLabel#plakette {{ border-radius: 7px; padding: 1px 8px; font-size: 11px; font-weight: 700; }}
+    QLabel#plakette[art="neu"] {{ background: {c['blau_weich']}; color: {c['blau']}; }}
+    QLabel#plakette[art="gelb"] {{ background: {c['gelb_weich']}; color: {c['gelb']}; }}
+    QLabel#plakette[art="rot"] {{ background: {c['rot_weich']}; color: {c['rot']}; }}
+    QLabel#plakette[art="gruen"] {{ background: {c['primaer_weich']}; color: {c['primaer']}; }}
+    QToolButton#stift {{ border: none; border-radius: 6px; padding: 3px; background: transparent; }}
+    QToolButton#stift:hover {{ background: {c['flaeche2']}; }}
+    QFrame#unten {{ background: {c['bg']}; border: none; border-top: 1px solid {c['linie']}; }}
+    QFrame#ergebnis {{ background: {c['primaer_weich']}; border: none; border-radius: 12px; }}
+    QLabel#ergebnistitel {{ font-size: 15px; font-weight: 700; }}
+    QLabel#nummer {{ background: {c['primaer_weich']}; color: {c['primaer']}; border-radius: 11px; font-size: 12px; font-weight: 700; }}
+    QLabel#avatar {{ background: {c['blau_weich']}; color: {c['blau']}; border-radius: 18px; font-weight: 700; }}
+    QPushButton[chip="true"] {{ border: 1px solid {c['linie_stark']}; border-radius: 11px; padding: 4px 12px; background: {c['flaeche']};
+                   font-size: 12px; font-weight: 500; color: {c['text']}; }}
+    QPushButton[chip="true"]:hover {{ background: {c['flaeche2']}; }}
+    QPushButton[chip="true"]:checked {{ background: {c['primaer']}; border: 1px solid {c['primaer']}; color: {c['primaer_text']}; }}
+    QLabel#chip {{ border: 1px solid {c['linie_stark']}; border-radius: 11px; padding: 4px 12px; background: {c['flaeche']}; font-size: 12px; }}
     """
 
 

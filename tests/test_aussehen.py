@@ -79,23 +79,21 @@ def test_seitenleiste_wie_reiter(app, tmp_path, monkeypatch):
         modelle_text = [f.modell.itemText(i) for i in range(f.modell.count())]
         assert modelle_text[0].startswith("Qwen3.5 9B") and modelle_text[-1] == "Weitere Modelle laden …" and len(modelle_text) == 2
         assert not f.speichern_knopf.isEnabled() and f.speichern_knopf.text() == "✓ Gespeichert"
-        i = f.sprecher_wahl.findData("qwen3"); f.sprecher_wahl.setCurrentIndex(i); f.sprecher_wahl.activated.emit(i)
-        j = f.stimme_wahl.findData("weiblich"); f.stimme_wahl.setCurrentIndex(j); f.stimme_wahl.activated.emit(j); app.processEvents()
-        assert f.cfg.get("sprecher_modell", "chatterbox") == "chatterbox"          # noch nicht gespeichert
-        assert f.speichern_knopf.isEnabled() and f.gespeichert.text() == "Nicht gespeichert" and f.stimme_wahl.isEnabled()
-        f.speichern_knopf.click(); app.processEvents()
-        assert einstellungen.laden()["sprecher_modell"] == "qwen3" and einstellungen.laden()["sprecher_stimme"] == "weiblich"
-        assert not f.speichern_knopf.isEnabled() and f.sprecher_holen().modell() == "qwen3"
-        # „Weitere Sprecher laden …“ führt zu Einstellungen → Modelle
-        r.setCurrentIndex(0); k = f.sprecher_wahl.findData(f.WEITERE); f.sprecher_wahl.setCurrentIndex(k); f.sprecher_wahl.activated.emit(k)
+        # 0.1.34: keine Sprecher-/Stimmenwahl mehr im KAI-Dienst — feste Stimme unter „Vorlesen“
+        assert not hasattr(f, "sprecher_wahl") and not hasattr(f, "stimme_wahl")
+        assert any("Männerstimme · Qwen3-TTS" in w.text() for w in f.vorlesen.findChildren(QtWidgets.QLabel))
+        j = f.modell.findData("qwen35-9b"); f.modell.setCurrentIndex(j); f.modell.activated.emit(j); app.processEvents()
+        assert not f.speichern_knopf.isEnabled()                                    # unverändert → nichts zu speichern
+        # „Weitere Modelle laden …“ führt zu Einstellungen → Modelle
+        r.setCurrentIndex(0); k = f.modell.findData(f.WEITERE); f.modell.setCurrentIndex(k); f.modell.activated.emit(k)
         app.processEvents()
-        assert r.currentIndex() == f.einstellungen_index and f.sprecher_wahl.currentData() == "qwen3"
+        assert r.currentIndex() == f.einstellungen_index and f.modell.currentData() == "qwen35-9b"
         # Wischen über ein Auswahlfeld ändert nichts (02.12.: so wurde das KAI-Modell versehentlich umgestellt)
         from PySide6.QtCore import QPoint, QPointF, Qt
         from PySide6.QtGui import QWheelEvent
-        vorher = f.sprecher_wahl.currentIndex()
+        vorher = f.modell.currentIndex()
         ev = QWheelEvent(QPointF(5, 5), QPointF(5, 5), QPoint(0, 0), QPoint(0, -120), Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
-        app.sendEvent(f.sprecher_wahl, ev); app.processEvents()
-        assert f.sprecher_wahl.currentIndex() == vorher
+        app.sendEvent(f.modell, ev); app.processEvents()
+        assert f.modell.currentIndex() == vorher
     finally:
         f.tray.hide(); f.hide(); f.deleteLater(); app.processEvents()

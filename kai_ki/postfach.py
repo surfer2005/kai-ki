@@ -34,23 +34,38 @@ from .schluesselbund import bereinigen, schluessel
 
 imaplib.Commands.setdefault("MOVE", ("SELECTED",))     # ältere Python-Fassungen kannten UID MOVE noch nicht
 
+# Anbieter (ab 0.1.34 mit Gmail, Peter 05.12.2026). „kurz“ steht auf der Kachel, „anleitung“ sind die Schritte darunter
+# (Texte aus dem Klick-Dummy „Aufräumen · Postfach“), „hinweis“ ergänzt sie.
 ANBIETER = {
-    "icloud": {"name": "iCloud", "host": "imap.mail.me.com", "port": 993, "sicherheit": "ssl", "anmeldung": "passwort",
-               "passwort_titel": "App-spezifisches Passwort",
-               "hinweis": "iCloud nimmt NICHT dein normales Apple-Passwort, sondern ein <b>app-spezifisches Passwort</b>: "
-                          "<a href='https://appleid.apple.com/account/manage'>appleid.apple.com</a> → Anmeldung und Sicherheit → "
-                          "App-spezifische Passwörter → „+“ (Name z. B. „KAI KI“) → das angezeigte Passwort (xxxx-xxxx-xxxx-xxxx) hier "
-                          "eintragen. Bleibt „Erstellen“ hellblau: die Seite in Chrome öffnen."},
-    "webde": {"name": "web.de", "host": "imap.web.de", "port": 993, "sicherheit": "ssl", "anmeldung": "passwort",
-              "passwort_titel": "Passwort",
-              "hinweis": "Vorher in web.de den <b>IMAP-Abruf einschalten</b>: web.de im Browser → E-Mail → Einstellungen → "
-                         "POP3/IMAP Abruf → „POP3 und IMAP Zugriff erlauben“. Dann hier Adresse und web.de-Passwort eintragen."},
-    "outlook": {"name": "Outlook.com / Live / Hotmail", "host": "outlook.office365.com", "port": 993, "sicherheit": "ssl",
-                "anmeldung": "oauth",
-                "hinweis": "Anmeldung im Browser bei Microsoft (ein Passwort speichert die App nicht). Dafür braucht es einmalig eine "
-                           "eigene <b>Client-ID</b> aus Microsoft Entra — Anleitung in der README („Postfach aufräumen“)."},
-    "anders": {"name": "anderer IMAP-Server", "host": "", "port": 993, "sicherheit": "ssl", "anmeldung": "passwort",
-               "passwort_titel": "Passwort", "hinweis": "Server und Port stehen in der Hilfe deines Anbieters (IMAP, meist Port 993 mit SSL)."},
+    "icloud": {"name": "iCloud", "kurz": "app-spezifisches Passwort", "host": "imap.mail.me.com", "port": 993, "sicherheit": "ssl",
+               "anmeldung": "passwort", "passwort_titel": "App-Passwort",
+               "anleitung": ["Auf <a href='https://appleid.apple.com/account/manage'>appleid.apple.com</a> anmelden.",
+                             "„Anmeldung und Sicherheit“ → „App-spezifische Passwörter“ → „+“, Name „KAI KI“.",
+                             "Das angezeigte Passwort hier einfügen."],
+               "hinweis": "iCloud nimmt NICHT dein normales Apple-Passwort. Bleibt „Erstellen“ bei Apple hellblau: die Seite in Chrome öffnen."},
+    "webde": {"name": "web.de", "kurz": "Passwort, IMAP einschalten", "host": "imap.web.de", "port": 993, "sicherheit": "ssl",
+              "anmeldung": "passwort", "passwort_titel": "Passwort",
+              "anleitung": ["Im Webmail: Einstellungen → POP3/IMAP Abruf → „IMAP erlauben“.",
+                            "Adresse und normales Passwort hier eintragen."],
+              "hinweis": ""},
+    "gmail": {"name": "Gmail", "kurz": "App-Passwort von Google", "host": "imap.gmail.com", "port": 993, "sicherheit": "ssl",
+              "anmeldung": "passwort", "passwort_titel": "App-Passwort",
+              "anleitung": ["Im <a href='https://myaccount.google.com/security'>Google-Konto</a> unter „Sicherheit“ die Bestätigung in zwei "
+                            "Schritten einschalten (falls noch nicht an).",
+                            "„<a href='https://myaccount.google.com/apppasswords'>App-Passwörter</a>“ öffnen, Name „KAI KI“, erstellen.",
+                            "Das angezeigte Passwort hier einfügen."],
+              "hinweis": "In Gmail sind Ordner „Labels“: Verschieben nimmt die Mail aus dem Posteingang und gibt ihr das Label des "
+                         "Zielordners. „Alle Nachrichten“, Papierkorb, Spam, Gesendet und Entwürfe sind nie Ziel."},
+    "outlook": {"name": "Outlook.com / Live / Hotmail", "kurz": "Anmeldung bei Microsoft", "host": "outlook.office365.com", "port": 993,
+                "sicherheit": "ssl", "anmeldung": "oauth",
+                "anleitung": ["„Prüfen und verbinden“ öffnet die Anmeldung bei Microsoft im Browser.",
+                              "Anmelden und Zugriff erlauben — danach geht es hier von selbst weiter."],
+                "hinweis": "Dafür braucht die App einmalig eine eigene „Client-ID“ aus Microsoft Entra — Anleitung in der README "
+                           "(„Postfach aufräumen“). Ein Passwort speichert die App nicht."},
+    "anders": {"name": "anderer IMAP-Server", "kurz": "IMAP, Server und Port", "host": "", "port": 993, "sicherheit": "ssl",
+               "anmeldung": "passwort", "passwort_titel": "Passwort", "anleitung": [],
+               "hinweis": "Benutzername = E-Mail-Adresse, wenn nicht anders angegeben. Server und Port stehen in der Hilfe deines "
+                          "Anbieters (IMAP, meist Port 993 mit SSL)."},
 }
 
 # Nie Ziel: Sonderordner (nach Kennzeichen des Servers) und Ordner mit diesen Namen (oberste Ebene, auch bei neuen Vorschlägen)
@@ -59,7 +74,7 @@ SONDER = {"\\TRASH": "Papierkorb", "\\JUNK": "Spam", "\\SENT": "Gesendet", "\\DR
 NAMEN_KEIN_ZIEL = {"trash", "deleted", "deleted items", "deleted messages", "gelöschte elemente", "gelöschte objekte", "papierkorb",
                    "junk", "junk e-mail", "junk-e-mail", "junk email", "spam", "unerwünscht", "bulk mail", "sent", "sent items",
                    "sent messages", "sent mail", "gesendet", "gesendete elemente", "gesendete objekte", "drafts", "entwürfe",
-                   "outbox", "postausgang", "notes", "notizen", "[gmail]", "all mail", "alle nachrichten"}
+                   "outbox", "postausgang", "notes", "notizen", "[gmail]", "[google mail]", "all mail", "alle nachrichten"}
 MONATE = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 BIS_BYTES = 200_000          # so viel einer Mail wird zum Lesen geholt (größere: Anhangnamen zusätzlich aus BODYSTRUCTURE)
 STAPEL = 20                  # Mails je Abruf
@@ -435,10 +450,18 @@ def zugangsschluessel(konto: dict, schluesselbund, post=None) -> str:
         return neu["access_token"]
 
 
+def geheimnis_ordnen(anbieter: str, geheimnis: str) -> str:
+    """Gmail zeigt das App-Passwort in Vierergruppen mit Leerzeichen („abcd efgh ijkl mnop“) — die Leerzeichen gehören nicht dazu."""
+    g = geheimnis or ""
+    return "".join(g.split()) if anbieter == "gmail" else g
+
+
 def anmeldefehler_text(konto: dict, text: str) -> str:
     a = konto.get("anbieter")
     tipp = {"icloud": "iCloud braucht ein app-spezifisches Passwort (appleid.apple.com), nicht das normale Apple-Passwort.",
             "webde": "In web.de den IMAP-Abruf einschalten (E-Mail → Einstellungen → POP3/IMAP Abruf) und das Passwort prüfen.",
+            "gmail": "Gmail braucht ein App-Passwort (Google-Konto → Sicherheit → Bestätigung in zwei Schritten → App-Passwörter), "
+                     "nicht das normale Google-Passwort.",
             "outlook": "Bei Microsoft neu anmelden (Konto → „Ändern …“)."}.get(a, "Benutzername und Passwort prüfen.")
     return f"Anmeldung abgelehnt ({text.strip()[:160]}). {tipp}"
 
@@ -561,6 +584,20 @@ class Postfach:
     def ordner_zu(self, anzeige: str) -> dict | None:
         a = (anzeige or "").casefold()
         return next((o for o in self.ordner() if o["anzeige"] is not None and o["anzeige"].casefold() == a), None)
+
+    def anzahlen(self, rohe, hoechstens: int = 60) -> dict:
+        """Anzahl Mails je Ordner (IMAP STATUS, ändert nichts) — für die Ordner-Auswahl. Höchstens `hoechstens` Ordner; was der
+        Server nicht beantwortet, fehlt im Ergebnis."""
+        raus = {}
+        for roh in list(rohe)[:hoechstens]:
+            try:
+                typ, d = self.imap.status(_q(roh), "(MESSAGES)")
+            except (imaplib.IMAP4.error, OSError):
+                continue
+            m = re.search(r"MESSAGES\s+(\d+)", _text((d or [b""])[0])) if typ == "OK" else None
+            if m:
+                raus[roh] = int(m.group(1))
+        return raus
 
     def neuer_roh(self, anzeige: str) -> str:
         t = self.trenner or "/"
@@ -725,6 +762,55 @@ def mail_aufgabe(mail: dict, text: str, baum: str, neue: Counter | None = None) 
     return "\n".join(zeilen)
 
 
+def suchkriterien(ungelesene_auslassen: bool = True, seit_tage: int | None = None, heute=None) -> list:
+    """Welche Mails eines Ordners einen Vorschlag bekommen: nicht als gelöscht markiert, wahlweise nur gelesene, nur der letzten
+    … Tage — gleich für „Vorschlag erstellen“ und das Zählen vorher."""
+    k = ["UNDELETED"] + (["SEEN"] if ungelesene_auslassen else [])
+    if seit_tage:
+        k += ["SINCE", imap_datum((heute or datetime.now()) - timedelta(days=int(seit_tage)))]
+    return k
+
+
+def mails_zaehlen(verbinden, quelle: str, ungelesene_auslassen: bool = True, seit_tage: int | None = None, heute=None) -> int:
+    """Wie viele Mails „Vorschlag erstellen“ lesen würde (ohne Höchstzahl). Nur lesen: EXAMINE + SEARCH."""
+    p = verbinden()
+    try:
+        p.auswaehlen(quelle, nur_lesen=True)
+        return len(p.suchen(*suchkriterien(ungelesene_auslassen, seit_tage, heute)))
+    finally:
+        p.abmelden()
+
+
+def ordner_titel(o) -> str:
+    """Verständlicher Name eines Ordners für die Auswahl: INBOX → „Posteingang“, Sonderordner nach ihrem Kennzeichen
+    („Papierkorb“ …), bei Gmail ohne „[Gmail]/“. `o` ist ein Ordner aus Postfach.ordner() oder ein Anzeigename."""
+    if isinstance(o, str):
+        name, flags = o, ()
+    else:
+        name, flags = o.get("anzeige") or o.get("name") or o.get("roh") or "", o.get("flags") or ()
+    if name.upper() == "INBOX":
+        return "Posteingang"
+    sonder = next((SONDER[f.upper()] for f in flags if f.upper() in SONDER), None)
+    if sonder:
+        return sonder
+    teile = name.split("/")
+    if len(teile) > 1 and teile[0].casefold() in ("[gmail]", "[google mail]"):
+        return "/".join(teile[1:])
+    return name
+
+
+def ist_quelle(o: dict) -> bool:
+    """Darf dieser Ordner aufgeräumt werden? Nur normale Ordner (und der Posteingang) — keine Sonderordner wie Papierkorb, Spam,
+    Gesendet, Entwürfe, bei Gmail auch nicht „Alle Nachrichten“, „Markiert“, „Wichtig“ (dort hieße Verschieben etwas anderes)."""
+    return bool(o.get("waehlbar")) and (str(o.get("roh") or "").upper() == "INBOX" or o.get("sperre_art") != "sonder")
+
+
+def ist_ziel(o: dict, quelle: str | None = None) -> bool:
+    """Darf hierhin einsortiert werden? Normale Ordner außer der Quelle selbst (nie Sonderordner, nie „Doppelt“)."""
+    return bool(o.get("anzeige")) and not o.get("sperre") and bool(o.get("waehlbar")) and o.get("roh") != quelle \
+        and o["anzeige"].split("/")[0].casefold() not in af.DOPPELT_NAMEN
+
+
 def beschreibung(info: dict) -> str:
     betreff = info.get("betreff") or "(ohne Betreff)"
     von = absender_kurz(info.get("absender") or "")
@@ -807,10 +893,7 @@ class MailVorschlagslauf:
         vmap = {v.casefold(): v for v in erg["vorhanden"]}
         info = pf.auswaehlen(self.quelle, nur_lesen=True)
         erg["uidvalidity"] = info["uidvalidity"]
-        kriterien = ["UNDELETED"] + (["SEEN"] if self.ungelesene_auslassen else [])
-        if self.seit_tage:
-            kriterien += ["SINCE", imap_datum(self.heute - timedelta(days=int(self.seit_tage)))]
-        alle = pf.suchen(*kriterien)
+        alle = pf.suchen(*suchkriterien(self.ungelesene_auslassen, self.seit_tage, self.heute))
         erg["zu_viele"] = len(alle) > self.max_mails
         auswahl = alle[-self.max_mails:][::-1] if self.neueste_zuerst else alle[:self.max_mails]
         n = erg["gesamt"] = len(auswahl)
@@ -866,7 +949,7 @@ class MailVorschlagslauf:
                      "grund": f"KI: {str(ex)[:150]}"}
                 erg["eintraege"].append(e); self.eintrag(e)
                 if folge >= 3:
-                    erg["fehler"] = "Die KI antwortet nicht mehr (dreimal hintereinander). Läuft das Modell noch? Im Reiter „Gerät“ prüfen."
+                    erg["fehler"] = "Die KI antwortet nicht mehr (dreimal hintereinander). Läuft das Modell noch? Einstellungen → KAI-Dienst prüfen."
                     return
                 continue
             e = af.eintrag_aus_antwort(basis, {**antwort, "name": None})

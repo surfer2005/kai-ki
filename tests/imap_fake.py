@@ -169,6 +169,13 @@ class Server:
                 else:
                     senden(f'* LIST ({fl}) "{self.trenner}" "{name}"\r\n')
             senden(f"{tag} OK LIST fertig\r\n"); return True
+        if cmd == "STATUS":
+            name = _unquote(args[0])
+            if name not in self.boxen:
+                senden(f"{tag} NO gibt es nicht\r\n"); return True
+            b = self.boxen[name]
+            ungelesen = sum(1 for m in b["msgs"] if "\\Seen" not in m["flags"])
+            senden(f'* STATUS "{name}" (MESSAGES {len(b["msgs"])} UNSEEN {ungelesen})\r\n{tag} OK STATUS fertig\r\n'); return True
         if cmd in ("CREATE", "SUBSCRIBE", "DELETE"):
             name = _unquote(args[0])
             if cmd == "SUBSCRIBE":

@@ -137,7 +137,7 @@ class TrainingFenster(QScrollArea):
         da = bool(tr.eigenes_info())
         self.eigen_knopf.setEnabled(not laeuft and da); self.basis_knopf.setEnabled(not laeuft and da)
         if self.quelle.count() == 0:
-            self.daten_text.setText("Erst im Reiter „Gerät“ mit KAI koppeln.")
+            self.daten_text.setText("Erst unter Einstellungen → „Neue Verbindung koppeln“ mit KAI koppeln.")
 
     def _meldung(self, t: str):
         self.schritt.setText(t)

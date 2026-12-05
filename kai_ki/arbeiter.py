@@ -1,6 +1,7 @@
 """Der Arbeitsablauf: bei KAI melden, Auftrag holen, Seite vorbereiten, Modell fragen, Ergebnis zurück.
-Drei Auftragsarten: „lesen“ (Seite → JSON, Bildmodell), „chat“ (Gespräch aus KAI, Antwort wird beim Schreiben
-zurückgemeldet) und „sprechen“ (Text → Tonspur: Chatterbox in sprecher.py oder Qwen3-TTS in sprecher_qwen.py, Wahl in sprecher_wahl.py)."""
+Vier Auftragsarten: „lesen“ (Seite → JSON, Bildmodell), „chat“ (Gespräch aus KAI, Antwort wird beim Schreiben
+zurückgemeldet), „hoeren“ (Mikrofon → Text) und „sprechen“ (Text → Tonspur). Gesprochen wird ab 0.1.34 immer mit der festen Stimme
+(Männerstimme · Qwen3-TTS, sprecher_wahl.py) — Sprecher/Stimme/Stimmprobe aus dem Auftrag werden nicht benutzt, das steht in der Aktivität."""
 import base64
 import threading
 import time
@@ -9,7 +10,7 @@ from .einstellungen import MODELLE
 from .engine import Engine, antwort_ergaenzen, chat_nachrichten
 from .kai import Kai, KaiFehler
 from .seite import texterkennung, zu_png
-from .sprecher import Sprecher
+from .sprecher_wahl import SprecherWahl, abweichung
 from .hoerer import Hoerer
 
 
@@ -37,7 +38,7 @@ class Arbeiter(threading.Thread):
         self.begonnen = lebt(lambda e: begonnen({**e, "quelle": quelle}))
         # Tokens live (0.1.30): Schlüssel wie in der Aktivität „<quelle>:<id>“, live = {ein, gelesen, aus, je_s}
         self.zaehlen = lebt(lambda i, live: zaehlen(f"{quelle}:{i}", live))
-        self.sprecher = sprecher or Sprecher()
+        self.sprecher = sprecher or SprecherWahl({})
         self.hoerer = hoerer or Hoerer()
 
     def melden_kai(self, zustand: str, fortschritt: str | None = None, prozent: int | None = None) -> None:
@@ -104,7 +105,11 @@ class Arbeiter(threading.Thread):
             if time.time() - letzt[0] > 15:
                 letzt[0] = time.time(); self.melden_kai("laedt", text)
         try:
-            # sprecher (chatterbox | qwen3) und stimme_art (weiblich | maennlich) gibt KAI ab 2026-12-02 mit; fehlt es, gilt die App-Einstellung
+            # Feste Stimme (Peter 2026-12-05): was KAI an Sprecher/Stimme/Stimmprobe mitschickt (z. B. für die Erklärvideos), wird nicht
+            # benutzt — vermerkt in der Aktivität und im Protokoll des Sprechers
+            hinweis = abweichung(a.get("sprecher"), a.get("stimme_art"), a.get("stimme"))
+            if hinweis:
+                self.melden(f"Sprechauftrag {a['id']}: {hinweis}")
             wav, sekunden = self.sprecher.sprechen(a.get("text") or "", a.get("sprache") or "de", a.get("lebhaft"), a.get("tempo"),
                                                    a.get("stimme"), fortschritt=fortschritt, modell=a.get("sprecher"), eingebaut=a.get("stimme_art"))
             dauer = int((time.time() - beginn) * 1000)
@@ -119,7 +124,8 @@ class Arbeiter(threading.Thread):
             self.melden_kai("bereit")
 
     def stoppen(self) -> None:
-        self.halt.set(); self.sprecher.stoppen(); self.hoerer.stoppen()
+        """Ablauf anhalten. Die feste Stimme gehört der App (Laden beim Start bzw. Freigabe nach 15 Min.) und bleibt."""
+        self.halt.set(); getattr(self.sprecher, "ablauf_endet", self.sprecher.stoppen)(); self.hoerer.stoppen()
 
     def hoeren(self, a: dict) -> None:
         """Mikrofon im KI-Chat: Aufnahme (WAV) → Text. Beim ersten Mal wird Whisper eingerichtet — der Stand geht an KAI."""
