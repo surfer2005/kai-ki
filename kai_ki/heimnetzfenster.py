@@ -365,6 +365,12 @@ class HeimnetzGruppe(QGroupBox):
             k = QPushButton("Kennwort ändern"); k.clicked.connect(lambda _=False, z=z: self.kennwort_aendern(z))
             self.zugaenge_raster.addWidget(name, r, 0); self.zugaenge_raster.addWidget(info, r, 1); self.zugaenge_raster.addWidget(k, r, 2)
             self.zugang_knoepfe[z["id"]] = k
+        # Höhe fest aus den GESTALTETEN Größen (Stylesheet) — auf dem Mac rechnete das Raster mit der Größe vor dem Gestalten, „+ Zugang“
+        # bekam dann 22 statt 30 Pixel (vom Mac-Fenstertest gefunden, 0.1.34)
+        for w in self.zugaenge_box.findChildren(QWidget):
+            w.ensurePolished()
+        self.zugaenge_lay.invalidate()
+        self.zugaenge_box.setMinimumHeight(self.zugaenge_lay.totalMinimumSize().height())
 
     # ---------- Aktionen ----------
     def an_umschalten(self, an: bool) -> None:
