@@ -8,7 +8,11 @@ in KAI (Knopf daneben).
 
 Ab 0.1.34 (Peter 2026-12-05, Klick-Dummy „Chat & Vorlesen“): EINE feste Stimme (Männerstimme · Qwen3-TTS, sprecher_wahl.py) — die
 Leiste unten mit „Jede Antwort vorlesen“ und der Stimmenwahl ist entfallen. „Vorlesen“ steht unter JEDER Antwort (wie im KI-Chat in
-KAI), noch einmal klicken hält an; daneben Modell und Dauer. Die Frage steht als Sprechblase rechts."""
+KAI), noch einmal klicken hält an; daneben Modell und Dauer. Die Frage steht als Sprechblase rechts.
+
+Ab 0.1.35 (Klick-Dummy „KAI KI“ Version 8): Antwortmodell, Vorlesen an/aus und Mikrofon an/aus stehen unter Einstellungen → Chat (die
+Modellwahl ist aus dem Kopf des Chats dorthin gewandert). Ist „Stimme geladen halten“ (Einstellungen → Allgemein) aus, kommt beim
+Vorlesen sofort „Die Stimme ist ausgeschaltet (Einstellungen → Allgemein).“ — es wird nichts geladen, keine Wartezeit."""
 import base64
 import html
 import re
@@ -73,10 +77,11 @@ def dauer_text(s) -> str:
     return f"{round(s)} s" if s < 60 else f"{round(s / 60)} min"
 
 
-def verlauf_html(nachrichten: list, laufend: str | None = None, spricht: int | None = None, cache: dict | None = None) -> str:
+def verlauf_html(nachrichten: list, laufend: str | None = None, spricht: int | None = None, cache: dict | None = None,
+                 vorlesen: bool = True) -> str:
     """Verlauf wie im Klick-Dummy: Frage als Sprechblase rechts, Antwort als Text, darunter „Vorlesen“ (Verweis vorlesen:<nr>; während
-    des Sprechens „wird gesprochen …“) mit Modell und Dauer. laufend = Antwort im Entstehen. cache: Markdown → HTML (spart Arbeit beim
-    Schreiben)."""
+    des Sprechens „wird gesprochen …“; nur mit vorlesen=True — Einstellungen → Chat) mit Modell und Dauer. laufend = Antwort im
+    Entstehen. cache: Markdown → HTML (spart Arbeit beim Schreiben)."""
     cache = {} if cache is None else cache
 
     def umwandeln(md: str) -> str:
@@ -95,11 +100,13 @@ def verlauf_html(nachrichten: list, laufend: str | None = None, spricht: int | N
             an = spricht == i
             info = " · ".join(x for x in (m.get("modell"), dauer_text(m.get("dauer_s"))) if x)
             teile.append(umwandeln(m["content"]))
-            teile.append(f'<p style="margin-top:4px;margin-bottom:10px"><a href="vorlesen:{i}" style="color:{farbe("primaer")};'
-                         f'text-decoration:none;font-weight:600"><img src="symbol:lautsprecher" width="15" height="15">'
-                         f' {"wird gesprochen …" if an else "Vorlesen"}</a>'
-                         + (f'<span style="color:{farbe("leise")};font-size:12px">&nbsp;&nbsp;&nbsp;{html.escape(info)}</span>' if info else "")
-                         + "</p>")
+            verweis = (f'<a href="vorlesen:{i}" style="color:{farbe("primaer")};text-decoration:none;font-weight:600">'
+                       f'<img src="symbol:lautsprecher" width="15" height="15"> {"wird gesprochen …" if an else "Vorlesen"}</a>'
+                       f'&nbsp;&nbsp;&nbsp;' if vorlesen else "")
+            if verweis or info:
+                teile.append(f'<p style="margin-top:4px;margin-bottom:10px">{verweis}'
+                             + (f'<span style="color:{farbe("leise")};font-size:12px">{html.escape(info)}</span>' if info else "")
+                             + "</p>")
     if laufend is not None:
         teile.append(md_html((laufend or "…") + " ▍"))
     return "\n".join(teile)
@@ -156,20 +163,19 @@ class ChatFenster(QWidget):
         self.kai_knopf = QToolButton(); self.kai_knopf.setText("KI-Chat in KAI öffnen"); self.kai_knopf.setObjectName("kaiknopf")
         self.kai_knopf.setToolButtonStyle(Qt.ToolButtonTextBesideIcon); self.kai_knopf.setCursor(Qt.PointingHandCursor)
         self.kai_knopf.setToolTip("Fragen mit KAI-Daten: öffnet den KI-Chat in KAI im Browser"); self.kai_knopf.clicked.connect(self.kai_oeffnen)
-        # Antwort-Modell des Chats (0.1.27): nur Geladenes; ein eigenes nur, wenn es neben dem KAI-Modell Platz hat
-        ml = QLabel("Antwort-Modell"); ton(ml, "leise")
+        # Antwort-Modell des Chats (0.1.27): nur Geladenes; ein eigenes nur, wenn es neben dem KAI-Modell Platz hat. Ab 0.1.35 steht das
+        # Feld unter Einstellungen → Chat (die App setzt es dort ein) — die Logik bleibt hier, beim Chat.
         self.modell_wahl = QComboBox(); self.modell_wahl.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.modell_wahl.setMinimumContentsLength(22); self.modell_wahl.view().setMinimumWidth(440)
-        self.modell_wahl.setToolTip("Welches Modell im Chat antwortet. „Wie KAI-Dienst“ nimmt das Modell aus Einstellungen → KAI-Dienst.")
+        self.modell_wahl.setToolTip("Welches Modell im Chat (und im Heimnetz) antwortet. „Wie für KAI“ nimmt das Antwortmodell aus "
+                                    "Einstellungen → KAI.")
         self.modell_wahl.activated.connect(self.modell_gewaehlt)
-        # Zeile 1: Titel + KI-Chat in KAI; Zeile 2: „Allgemeiner Chat … ohne KAI-Daten“ (muss immer ganz zu lesen sein) + Antwort-Modell
+        # Zeile 1: Titel + KI-Chat in KAI; Zeile 2: „Allgemeiner Chat … ohne KAI-Daten“ (muss immer ganz zu lesen sein)
         kt.removeWidget(self.markierung)
         kopf.addLayout(kt, 1); kopf.addWidget(self.kai_knopf, 0, Qt.AlignVCenter)
         lay.addLayout(kopf)
-        z2 = QHBoxLayout(); z2.setSpacing(8)
         self.markierung.setWordWrap(True); self.markierung.setMinimumWidth(200)
-        z2.addWidget(self.markierung, 1); z2.addWidget(ml, 0, Qt.AlignVCenter); z2.addWidget(self.modell_wahl, 0, Qt.AlignVCenter)
-        lay.addLayout(z2)
+        lay.addWidget(self.markierung)
         self.anzeige = QTextBrowser(); self.anzeige.setOpenExternalLinks(False); self.anzeige.setOpenLinks(False)
         self.anzeige.setObjectName("chatverlauf"); self.anzeige.anchorClicked.connect(self.verweis_geklickt)
         self.anzeige.setMarkdown(LEER)
@@ -184,6 +190,7 @@ class ChatFenster(QWidget):
         self.eingabe.textChanged.connect(self.hoehe_anpassen)
         self.aufnahme_text = QLabel(""); self.aufnahme_text.hide()
         self.mikro = rund("", "Frage sprechen (Mikrofon)"); self.mikro.setIconSize(QSize(18, 18)); self.mikro.clicked.connect(self.mikro_klick)
+        self.mikro.setVisible(self.mikro_an())          # Einstellungen → Chat → Mikrofon (0.1.35)
         self.senden_knopf = rund("↑", "Senden"); self.senden_knopf.setObjectName("senden"); self.senden_knopf.clicked.connect(self.senden_oder_stopp)
         zeile.addWidget(self.plus, 0, Qt.AlignBottom); zeile.addWidget(self.eingabe, 1); zeile.addWidget(self.aufnahme_text, 1)
         zeile.addWidget(self.mikro, 0, Qt.AlignBottom); zeile.addWidget(self.senden_knopf, 0, Qt.AlignBottom)
@@ -230,7 +237,7 @@ class ChatFenster(QWidget):
             self.anzeige.setMarkdown(LEER)
         else:
             self.anzeige.document().addResource(QTextDocument.ImageResource, QUrl("symbol:lautsprecher"), self._lautsprecher)
-            self.anzeige.setHtml(verlauf_html(self.nachrichten, laufend, self.spricht, self._html_cache))
+            self.anzeige.setHtml(verlauf_html(self.nachrichten, laufend, self.spricht, self._html_cache, vorlesen=self.vorlesen_an()))
         sb.setValue(sb.maximum() if unten else stand)
 
     def hoehe_anpassen(self):
@@ -431,6 +438,23 @@ class ChatFenster(QWidget):
             self.auswahlen_fuellen(); self.zu_modellen.emit(); return
         self.cfg["chat_modell"] = self.modell_wahl.currentData() or None; self.cfg_speichern(self.cfg)
 
+    # ---------- Einstellungen → Chat (0.1.35) ----------
+    def vorlesen_an(self) -> bool:
+        return self.cfg.get("chat_vorlesen", True) is not False
+
+    def mikro_an(self) -> bool:
+        return self.cfg.get("chat_mikro", True) is not False
+
+    def einstellungen_neu(self) -> None:
+        """Nach dem Umschalten unter Einstellungen → Chat: Mikrofon-Knopf und „Vorlesen“ unter den Antworten."""
+        if not self.mikro_an() and self.aufnahme:
+            self.aufnahme_beenden()
+        self.mikro.setVisible(self.mikro_an())
+        if not self.vorlesen_an():
+            self.vorlesen_anhalten(neu_zeigen=False)
+        if not self.laeuft:
+            self.verlauf_zeigen(unten=False)
+
     # ---------- Vorlesen (feste Stimme, unter jeder Antwort) ----------
     def verweis_geklickt(self, url: QUrl):
         """Klick im Verlauf: „vorlesen:<nr>“ liest diese Antwort vor bzw. hält an, wenn sie gerade gesprochen wird."""
@@ -448,9 +472,15 @@ class ChatFenster(QWidget):
             self.vorlesen_nr(nr)
 
     def vorlesen_nr(self, nr: int):
-        if not 0 <= nr < len(self.nachrichten) or self.nachrichten[nr]["role"] != "assistant":
+        if not 0 <= nr < len(self.nachrichten) or self.nachrichten[nr]["role"] != "assistant" or not self.vorlesen_an():
             return
         self.vorlesen_anhalten(neu_zeigen=False)
+        from .sprecher_wahl import AUS_TEXT, vorladen_an
+        if not vorladen_an(self.cfg):                   # „Stimme geladen halten“ aus → sofort die Meldung, nichts laden (Variante B)
+            self.hinweis.setText(AUS_TEXT)
+            if not self.laeuft:
+                self.verlauf_zeigen(unten=False)
+            return
         self.spricht = nr; self._vorlese_lauf += 1
         self.hinweis.setText("")
         if not self.laeuft:
@@ -469,7 +499,7 @@ class ChatFenster(QWidget):
 
     def _sprechen(self, text: str, lauf: int):
         try:
-            wav, _sek = self.sprecher_holen().sprechen(text, "de", fortschritt=lambda t: self.bote.hinweis.emit(t))
+            wav, _sek = self.sprecher_holen().sprechen(text, "de", fortschritt=lambda t: self.bote.hinweis.emit(t), zweck="vorlesen")
             if lauf != self._vorlese_lauf:                         # inzwischen angehalten
                 return
             datei = Path(tempfile.mkstemp(suffix=".wav")[1]); datei.write_bytes(wav)

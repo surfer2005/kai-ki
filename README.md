@@ -30,7 +30,52 @@ ab 0.1.22 auch von **E-Mail-Postfächern** (iCloud, web.de, Outlook.com/Live, an
 Quelle liegt im KAI-Repo unter `edge/kai-ki/` und wird hierher gespiegelt. Release: Version in `kai_ki/__init__.py`
 anheben, Tag `vX.Y.Z` pushen → GitHub baut die App (macOS arm64) und legt das Release an.
 
+## Einstellungen nach Bereichen (0.1.35)
+
+Peter 2026-12-05, Klick-Dummy „KAI KI“ Version 8 (Reiter „Einstellungen“ und „Festlegungen“). Die Seite **Einstellungen** hat vier
+unterstrichene Reiter **KAI · Chat · Heimnetz · Allgemein**; jede Einstellung steht genau einmal. Die Seitenleiste bleibt, Hell ·
+Automatisch · Dunkel steht weiter unten in der Seitenleiste (kein eigener Block „Aussehen“).
+
+- **KAI:** Verbindungen (Liste mit „Entfernen …“, darunter „+ Neue Verbindung koppeln“ mit KAI-Adresse und Code), **Antwortmodell für
+  KAI** mit „Speichern“ und die Gruppe **„Was dieser Mac für KAI macht“** — je Aufgabe ein Schalter: *Lieferscheine lesen* · *KI-Chat
+  beantworten* · *Mikrofon (Sprache erkennen)* · *Vorlesen / Vertonen*, daneben „heute n · zuletzt hh:mm“ (bzw. „TT.MM. hh:mm“, aus der
+  Aktivität, nur Aufträge aus KAI). Aus = „aus · nimmt keine Aufträge an“. Unter Vorlesen/Vertonen der Hinweis, dass darüber auch die
+  **Vertonung der Erklärvideos** läuft; ist „Stimme geladen halten“ aus, steht dort „Vorlesen: Stimme ausgeschaltet · Vertonen läuft“.
+  Die Schalter gelten für alle Verbindungen gemeinsam (`kai_aufgaben`). **„Alles anhalten“ / „Alles starten“** ersetzt Starten/Anhalten;
+  der Block „KAI-Dienst“ ist entfallen.
+- **Schnittstelle zu KAI:** `hallo` trägt in `info` zusätzlich `aufgaben: {lesen, chat, hoeren, sprechen}` und `stimme_an`; nach jedem
+  Umschalten geht sofort ein `hallo` an alle Verbindungen. `auftrag` fragt nur die eingeschalteten Arten; die Chat-Helfer holen nur,
+  solange KI-Chat an ist; sind alle vier aus, wird nichts abgeholt (Zustand „ruht“), `hallo` läuft weiter. Sprechaufträge tragen `zweck`
+  ('vorlesen' | 'vertonen', fehlt = 'vertonen'): **vorlesen** mit „Stimme geladen halten“ aus → sofort `ergebnis(fehler="Die Stimme ist auf
+  dem KI-Gerät ausgeschaltet.")`, nichts wird geladen; **vertonen** läuft immer (lädt bei Bedarf, mit Schalter aus 15 Minuten nach dem
+  letzten Vertonungsauftrag wieder frei). Sprecher/Stimme/Stimmprobe aus dem Auftrag bleiben unbenutzt (feste Stimme).
+- **Chat:** Antwortmodell (aus dem Chatfenster hierher; gilt auch fürs Heimnetz; ein anderes Modell als für KAI liegt zusätzlich im
+  Arbeitsspeicher), **Vorlesen** an/aus (`chat_vorlesen`; aus = kein „Vorlesen“ unter den Antworten) und **Mikrofon** an/aus
+  (`chat_mikro`). Vorlesen mit ausgeschalteter Stimme zeigt sofort „Die Stimme ist ausgeschaltet (Einstellungen → Allgemein).“
+- **Heimnetz:** **Jan.ai ist entfallen** (Antworten kommen immer vom Antwortmodell des Chats; ein gespeicherter Jan-Schlüssel wird einmal
+  aus dem Schlüsselbund entfernt). Anmeldung nur noch **„Benutzer mit Kennwort“** (EIN fester Benutzer: Name + Kennwort, „Festlegen …“ /
+  „Ändern …“) oder **„Ohne Kennwort“** (gelber Hinweis). Übernahme aus 0.1.34: „je Person“ → der zuletzt benutzte Zugang wird der Benutzer
+  (sonst der zuerst angelegte), „ein Kennwort für alle“ → Benutzer „Benutzer“ mit demselben Kennwort; die Gespräche des übernommenen
+  Zugangs bleiben. Neu: Schalter **Vorlesen** (aus = kein Knopf auf der Seite, `/api/vorlesen` lehnt ab) und **„Gespräch löschen“** im
+  Browser mit Rückfrage in der Seite (`POST /api/gespraeche/<id>/loeschen`, nur eigene Gespräche). Der Rest wie in 0.1.34.
+- **Allgemein:** **„Stimme zum Vorlesen“** — Männerstimme · Qwen3-TTS (fest), Schalter **„Stimme geladen halten“**: an = jetzt laden und
+  behalten (auch nach jedem Start), aus = Speicher sofort frei (spricht sie gerade: gleich danach). Vorgabe auf einem neuen Mac: **aus**
+  (die Vorgabe nach Arbeitsspeicher ist entfallen; ein schon gemerkter Wert in `vorlesen_vorladen` bleibt). Dazu der Zustand.
+  **„Modelle auf diesem Mac“** nach Zweck: *Antworten* · *Vorlesen* (Qwen3-TTS; „Qwen3-TTS Stimmentwurf“ — nur einmal nötig, um die
+  Männerstimme zu erzeugen, danach entfernbar) · *Mikrofon* (Whisper) · *Nicht mehr benutzt* (Chatterbox, nur solange noch etwas davon
+  auf dem Mac liegt) — je mit Größe und Spalte „Wofür“.
+- **Chatterbox ganz entfernt:** kein Code mehr in der App (`sprecher.py` entfallen, gemeinsame Teile in `umgebung.py`). „Entfernen …“
+  löscht `sprecher/umgebung`, `sprecher/hf`, die Marke `eingerichtet-*`, das Protokoll, alte Stimmproben und aus dem gemeinsamen
+  Zwischenspeicher nur die Pakete, die allein Chatterbox brauchte (`uv cache clean …`); `sprecher/python`, `sprecher/uv` und
+  `sprecher/cache` bleiben (darauf laufen Qwen3-TTS, Whisper und das Training). Danach steht, wie viel frei geworden ist.
+- Prüfungen: `tests/test_heimnetz_fenster.py` (vier Reiter, Aufgaben-Schalter, Chat-Schalter, Stimme, Modelle nach Zweck, Heimnetz),
+  `tests/test_heimnetz.py` (Benutzer, Übernahme aus 0.1.34, Vorlesen aus, Gespräch löschen), `tests/test_sprecher_wahl.py` (Zweck,
+  „Stimme geladen halten“, Arbeiter: Schalter, `hallo`, „ruht“), `tests/test_umgebung.py` (Chatterbox entfernen).
+
 ## Feste Stimme zum Vorlesen (0.1.34)
+
+> Ab 0.1.35 überholt: der Schalter heißt „Stimme geladen halten“ (Einstellungen → Allgemein, Vorgabe aus), Vorlesen geht nur
+> mit „an“, Chatterbox ist ganz entfernt — s. „Einstellungen nach Bereichen (0.1.35)“.
 
 Peter 2026-12-05, Klick-Dummy „KAI KI · Aufräumen, Chat und Vorlesen“ (Reiter „Chat & Vorlesen“): es gibt nur noch EINE Stimme —
 **Männerstimme · Qwen3-TTS** (eingebaute Stimme „maennlich“, `sprecher_wahl.py`). Sie spricht alles: „Vorlesen“ im Chat der App, im
@@ -54,6 +99,9 @@ Es wird nie umgeladen; ein Exemplar für die ganze App, alle Wege laufen nachein
   werden vermerkt), `tests/test_verlauf.py` (Vorlesen unter jeder Antwort), `tests/test_heimnetz_fenster.py` (Einstellungen).
 
 ## Chat im Heimnetz (0.1.34)
+
+> Ab 0.1.35: ohne Jan.ai, Anmeldung nur „Benutzer mit Kennwort“ (ein Benutzer) oder „Ohne Kennwort“, dazu Schalter Vorlesen und
+> „Gespräch löschen“ — s. „Einstellungen nach Bereichen (0.1.35)“.
 
 Für einen Mac **ohne** KAI-Verbindung (z. B. beim Chef zu Hause): die App bietet im eigenen WLAN eine Chat-Seite für den Browser an —
 an jedem Rechner, Tablet oder Handy. Klick-Dummy Reiter „Chat im Heimnetz“. Einstellungen → **„Chat im Heimnetz“** (Vorgabe aus):

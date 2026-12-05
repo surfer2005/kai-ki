@@ -48,7 +48,7 @@ ZEILENHOEHE = 40
 UNGUELTIG_ORDNER = ("Ungültiger Ordnername: nicht mit „/“ oder „~“ beginnen, kein „..“, keine versteckten Ordner, keine Zeichen "
                     "\\ : * ? \" < > |, höchstens 4 Ebenen.")
 UNGUELTIG_NAME = "Ungültiger Dateiname: kein „/“, nicht mit „.“ beginnen, keine Zeichen \\ : * ? \" < > |."
-MODELL_AUS = "Das Modell läuft nicht — Einstellungen → KAI-Dienst → Starten"
+MODELL_AUS = "Das Modell läuft nicht — Einstellungen → KAI → „Alles starten“"
 SCHRITTE = {ORDNER: ("Auswählen", "Vorschlag prüfen", "Erledigt & Verlauf"),
             POSTFACH: ("Konto", "Auswählen", "Vorschlag prüfen", "Erledigt & Verlauf")}
 SCHRITT_SEITEN = {ORDNER: ("ordner_auswahl", "vorschlag", "erledigt"), POSTFACH: ("konto", "mail_auswahl", "vorschlag", "erledigt")}

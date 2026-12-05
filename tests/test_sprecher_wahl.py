@@ -1,6 +1,7 @@
 """Feste Stimme (0.1.34, Peter 2026-12-05, Klick-Dummy „Chat & Vorlesen“): Männerstimme · Qwen3-TTS für alles, keine Wahl mehr;
-Vorgaben eines Auftrags aus KAI werden nicht benutzt (und vermerkt); „Stimme beim Start laden“ — Vorgabe nach Arbeitsspeicher,
-aus = nach 15 Minuten ohne Vorlesen frei. Ohne Mac/Modell prüfbar (Sprecher werden durch Attrappen ersetzt)."""
+Vorgaben eines Auftrags aus KAI werden nicht benutzt (und vermerkt). Ab 0.1.35 (Klick-Dummy Version 8): „Stimme geladen halten“ —
+Vorgabe aus (auch auf großen Macs), an = laden und behalten, aus = sofort frei; Vorlesen geht nur mit an, Vertonen läuft immer und ist
+15 Minuten nach dem letzten Auftrag wieder frei. Ohne Mac/Modell prüfbar (Sprecher werden durch Attrappen ersetzt)."""
 import base64
 import threading
 
@@ -11,21 +12,20 @@ from kai_ki.sprecher_wahl import FREIGABE_S, SprecherWahl, abweichung, vorladen_
 
 
 def test_dienste_sind_gueltiges_python():
-    from kai_ki import sprecher
     compile(sprecher_qwen.DIENST, "dienst-qwen.py", "exec")
-    compile(sprecher.DIENST, "dienst-chatterbox.py", "exec")
     assert sprecher_qwen.PAKET.startswith("mlx-audio==")
     assert sprecher_wahl.FEST == {"sprecher": "qwen3", "eingebaut": "maennlich"} and "maennlich" in sprecher_qwen.EINGEBAUT
     assert sprecher_wahl.STIMME_NAME == "Männerstimme · Qwen3-TTS"
 
 
-def test_vorgabe_nach_arbeitsspeicher():
-    assert vorladen_vorgabe(16) is False and vorladen_vorgabe(23) is False
-    assert vorladen_vorgabe(24) is True and vorladen_vorgabe(64) is True
-    assert vorladen_vorgabe(None) is False                         # unbekannt: lieber nicht 4 GB belegen
-    # gewählt (gemerkt) geht vor der Vorgabe
-    assert vorladen_an({}, 64) is True and vorladen_an({"vorlesen_vorladen": False}, 64) is False
-    assert vorladen_an({"vorlesen_vorladen": True}, 16) is True and vorladen_an({}, 16) is False
+def test_vorgabe_aus_auch_auf_grossen_macs():
+    """0.1.35: „Stimme geladen halten“ ist auf einem neuen Mac aus — die Vorgabe nach Arbeitsspeicher ist entfallen; auf dem Mac mini
+    wird sie ausdrücklich eingeschaltet. Ein schon gemerkter Wert (auch aus 0.1.34) bleibt."""
+    for ram in (None, 16, 24, 64):
+        assert vorladen_vorgabe(ram) is False and vorladen_an({}, ram) is False
+    assert vorladen_an({"vorlesen_vorladen": True}, 16) is True and vorladen_an({"vorlesen_vorladen": False}, 64) is False
+    assert sprecher_wahl.zweck_von("vorlesen") == "vorlesen" and sprecher_wahl.zweck_von(None) == "vertonen"
+    assert sprecher_wahl.zweck_von("irgendwas") == "vertonen"
 
 
 def test_abweichung_aus_dem_auftrag():
@@ -103,13 +103,26 @@ def test_fehlt_meldet_klar(monkeypatch, tmp_path):
     assert w.zustand() == "fehlt"
 
 
-def test_aus_freigabe_nach_15_minuten(monkeypatch, tmp_path):
-    """„Stimme beim Start laden“ aus (16 GB, nichts gewählt): nach 15 Minuten ohne Vorlesen wird der Sprecher beendet — nie früher,
-    nie während gesprochen wird."""
-    w, q, uhr = wahl(monkeypatch, tmp_path, ram=16)
+def test_aus_vorlesen_geht_nicht_und_laedt_nichts(monkeypatch, tmp_path):
+    """„Stimme geladen halten“ aus: Vorlesen kommt sofort mit einer Meldung zurück — es wird nichts geladen (keine Wartezeit)."""
+    w, q, _uhr = wahl(monkeypatch, tmp_path)
+    with pytest.raises(sprecher_wahl.SprecherFehler, match="ausgeschaltet"):
+        w.sprechen("Hallo", zweck="vorlesen")
+    assert str(sprecher_wahl.AUS_TEXT) == "Die Stimme ist ausgeschaltet (Einstellungen → Allgemein)."
+    assert not q.aufrufe and not q.bereit() and w.zustand() == "aus"
+    # eingeschaltet → Vorlesen geht
+    w.cfg["vorlesen_vorladen"] = True
+    assert w.sprechen("Hallo", zweck="vorlesen") == (b"RIFF", 1.5)
+
+
+def test_aus_vertonen_laeuft_und_ist_15_minuten_danach_frei(monkeypatch, tmp_path):
+    """Vertonen (Hörprobe, Erklärvideos) läuft auch mit aus: lädt bei Bedarf, bleibt bis 15 Minuten nach dem letzten Auftrag (die
+    Folgeaufträge eines Videos kommen ohne Ladezeit) und wird dann frei — nie früher, nie während gesprochen wird."""
+    w, q, uhr = wahl(monkeypatch, tmp_path)
     gemeldet = []; w.melden = gemeldet.append
     assert not w.vorladen_an
-    w.sprechen("Hallo"); assert q.bereit() and w.zustand() == "geladen"
+    w.sprechen("Hallo"); assert q.bereit() and w.zustand() == "geladen"           # ohne Zweck = vertonen
+    assert not w.ausschalten() and q.bereit()                                      # Vertonung lief gerade → bleibt
     uhr.t += FREIGABE_S - 1
     assert not w.frei_geben_wenn_ruhig() and q.bereit()
     uhr.t += 2
@@ -117,25 +130,42 @@ def test_aus_freigabe_nach_15_minuten(monkeypatch, tmp_path):
         assert not w.frei_geben_wenn_ruhig() and q.bereit()
     assert w.frei_geben_wenn_ruhig() and not q.bereit() and q.gestoppt == 1
     assert w.zustand() == "aus" and "freigegeben" in gemeldet[-1]
-    # neues Vorlesen lädt wieder, die Uhr beginnt von vorn
+    # neue Vertonung lädt wieder, die Uhr beginnt von vorn
     w.sprechen("Noch einmal"); assert q.bereit()
     uhr.t += 60
     assert not w.frei_geben_wenn_ruhig()
 
 
-def test_an_bleibt_im_speicher_und_laedt_beim_start(monkeypatch, tmp_path):
-    w, q, uhr = wahl(monkeypatch, tmp_path, ram=64)
+def test_an_bleibt_im_speicher_und_aus_gibt_sofort_frei(monkeypatch, tmp_path):
+    w, q, uhr = wahl(monkeypatch, tmp_path, {"vorlesen_vorladen": True})
     assert w.vorladen_an
     assert w.vorladen() and q.bereit() and q.entworfen == ["maennlich"]      # Männerstimme gleich erzeugt → erstes Vorlesen sofort
     uhr.t += 10 * FREIGABE_S
     assert not w.frei_geben_wenn_ruhig() and q.bereit()
-    # umgestellt auf aus → ab dann gilt die Freigabe
+    w.sprechen("Antwort", zweck="vorlesen"); assert q.bereit()
+    # umgestellt auf aus → sofort frei (kein Vertonungsauftrag in den letzten 15 Minuten)
     w.cfg["vorlesen_vorladen"] = False
-    assert w.frei_geben_wenn_ruhig() and not q.bereit()
+    gemeldet = []; w.melden = gemeldet.append
+    assert w.ausschalten() and not q.bereit() and "ausgeschaltet" in gemeldet[-1]
+
+
+def test_aus_waehrend_gesprochen_wird_gleich_danach_frei(monkeypatch, tmp_path):
+    """Wird „Stimme geladen halten“ ausgeschaltet, während eine Antwort vorgelesen wird, endet das Vorlesen — danach ist sie frei."""
+    w, q, _uhr = wahl(monkeypatch, tmp_path, {"vorlesen_vorladen": True})
+    w.vorladen(); assert q.bereit()
+    alt = q.sprechen
+
+    def sprechen_und_ausschalten(*a, **k):
+        w.cfg["vorlesen_vorladen"] = False
+        assert not w.ausschalten()                       # spricht gerade → noch nicht
+        return alt(*a, **k)
+    q.sprechen = sprechen_und_ausschalten
+    assert w.sprechen("Antwort", zweck="vorlesen") == (b"RIFF", 1.5)
+    assert not q.bereit()                                # gleich danach frei
 
 
 def test_vorladen_ohne_modell_laedt_nichts(monkeypatch, tmp_path):
-    w, q, _uhr = wahl(monkeypatch, tmp_path, ram=64)
+    w, q, _uhr = wahl(monkeypatch, tmp_path, {"vorlesen_vorladen": True})
     monkeypatch.setattr(sprecher_wahl, "fehlt", lambda: ["qwen-klon"])
     assert not w.vorladen() and not q.bereit()
 
@@ -204,3 +234,74 @@ def test_arbeiter_vermerkt_vorgaben_und_laesst_die_stimme_stehen():
     a.sprechen({"id": 8, "text": "Hallo", "sprache": "de"})          # ohne Vorgabe: keine Meldung
     assert not gemeldet
     a.stoppen()                                                      # wirft nicht: ablauf_endet statt stoppen
+
+
+def test_arbeiter_vorlesen_bei_ausgeschalteter_stimme_sofort_zurueck():
+    """KI-Chat in KAI: Vorlesen mit „Stimme geladen halten“ aus → sofort „Die Stimme ist auf dem KI-Gerät ausgeschaltet.“ an KAI,
+    der Sprecher wird nicht gefragt; Vertonen (oder ohne Zweck) läuft trotzdem."""
+    from kai_ki.arbeiter import Arbeiter
+
+    class KaiAttrappe:
+        def __init__(self):
+            self.ergebnisse = []
+
+        def ergebnis(self, i, **kw):
+            self.ergebnisse.append((i, kw))
+
+    class HoererAttrappe:
+        def stoppen(self):
+            pass
+
+    sp = Attrappe(); erledigt = []
+    schalter = {"aufgaben": {"lesen": True, "chat": True, "hoeren": True, "sprechen": True}, "stimme_an": False}
+    a = Arbeiter(KaiAttrappe(), engine=None, sprecher=sp, hoerer=HoererAttrappe(), erledigt=erledigt.append, einstellung=lambda: schalter)
+    a.melden_kai = lambda *x, **k: None
+    a.sprechen({"id": 1, "text": "Antwort", "zweck": "vorlesen"})
+    assert a.kai.ergebnisse[-1] == (1, {"fehler": "Die Stimme ist auf dem KI-Gerät ausgeschaltet.", "dauer_ms": 0})
+    assert not sp.aufrufe and erledigt[-1]["ok"] is False
+    a.sprechen({"id": 2, "text": "Hörprobe", "zweck": "vertonen"})
+    a.sprechen({"id": 3, "text": "Erklärvideo"})                     # ohne Zweck = vertonen
+    assert [x[2]["zweck"] for x in sp.aufrufe] == ["vertonen", "vertonen"]
+    assert "ton" in a.kai.ergebnisse[-1][1]
+    schalter["stimme_an"] = True
+    a.sprechen({"id": 4, "text": "Antwort", "zweck": "vorlesen"})
+    assert sp.aufrufe[-1][2]["zweck"] == "vorlesen"
+
+
+def test_arbeiter_holt_nur_eingeschaltete_aufgaben_und_meldet_die_schalter():
+    """Einstellungen → KAI → „Was dieser Mac für KAI macht“: `auftrag` fragt nur die eingeschalteten Arten; alle aus → nichts abholen,
+    aber weiter `hallo` mit Zustand „ruht“; jedes `hallo` trägt `aufgaben` und `stimme_an`."""
+    import time
+    from kai_ki import arbeiter as ar
+
+    hallos, abgeholt = [], []
+    schalter = {"aufgaben": {"lesen": True, "chat": False, "hoeren": True, "sprechen": False}, "stimme_an": False}
+
+    class KaiAttrappe:
+        adresse, token = "https://kai.example/test", "t"
+
+        def hallo(self, modell, zustand=None, fortschritt=None, prozent=None, zusatz=None):
+            hallos.append((zustand, zusatz)); return {}
+
+        def auftrag(self, warten_ms=20000, arten=ar.ARTEN):
+            abgeholt.append(tuple(arten)); time.sleep(0.02); return None
+
+    class EngineAttrappe:
+        modell_key = next(iter(ar.MODELLE)); plaetze = 1
+
+        def starten(self, **k):
+            pass
+
+    assert ar.arten_an(schalter) == ("lesen", "hoeren") and ar.arten_an({}) == ar.ARTEN
+    a = ar.Arbeiter(KaiAttrappe(), EngineAttrappe(), sprecher=Attrappe(), hoerer=object(), einstellung=lambda: schalter)
+    a.start(); time.sleep(0.3)
+    assert abgeholt and set(abgeholt) == {("lesen", "hoeren")}
+    assert hallos[-1][0] == "bereit" and hallos[-1][1] == schalter
+    for k in schalter["aufgaben"]:
+        schalter["aufgaben"][k] = False
+    time.sleep(0.4); n = len(abgeholt); time.sleep(0.4)
+    assert len(abgeholt) == n                                          # alle aus: nichts mehr abholen
+    assert hallos[-1][0] == "ruht" and hallos[-1][1]["aufgaben"]["lesen"] is False
+    a.hallo_jetzt()                                                    # nach dem Umschalten sofort an KAI
+    assert hallos[-1][0] == "ruht"
+    a.halt.set()

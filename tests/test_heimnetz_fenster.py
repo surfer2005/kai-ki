@@ -1,6 +1,7 @@
-"""Einstellungen → „Vorlesen“ und „Chat im Heimnetz“ (0.1.34, Klick-Dummy „Chat & Vorlesen“ / „Chat im Heimnetz“): feste Stimme ohne
-Auswahl, Schalter „Stimme beim Start laden“ mit Vorgabe nach Arbeitsspeicher, Heimnetz-Gruppe mit Schalter, Stand, Adresse, Quelle,
-Anmeldung (drei Arten), Zugängen und HTTPS mit QR-Code. Qt „offscreen“ (KAI_KI_FENSTER=1 bzw. auf dem Mac)."""
+"""Einstellungen in Reitern KAI · Chat · Heimnetz · Allgemein (0.1.35, Klick-Dummy „KAI KI“ Version 8): je Aufgabe ein Schalter mit
+„heute · zuletzt“, Hinweis auf die Vertonung, „Alles anhalten/starten“; Chat-Einstellungen (Antwortmodell, Vorlesen, Mikrofon); Heimnetz
+ohne Jan.ai mit „Benutzer mit Kennwort“ oder „Ohne Kennwort“ und Schalter Vorlesen; Allgemein mit der festen Stimme („Stimme geladen
+halten“, Vorgabe aus) und den Modellen nach Zweck. Qt „offscreen“ (KAI_KI_FENSTER=1 bzw. auf dem Mac)."""
 import os
 import shutil
 import socket
@@ -50,95 +51,173 @@ def bauen(tmp_path, monkeypatch):
     app.processEvents()
 
 
-def test_vorlesen_feste_stimme_und_vorgabe_nach_arbeitsspeicher(bauen):
+def _texte(w) -> str:
+    from PySide6.QtWidgets import QAbstractButton, QLabel
+    return " ".join([x.text() for x in w.findChildren(QLabel)] + [x.text() for x in w.findChildren(QAbstractButton)])
+
+
+def test_einstellungen_in_vier_reitern(bauen):
     f = bauen(ram=16)
-    v = f.vorlesen
-    texte = " ".join(w.text() for w in v.findChildren(type(v.zustand)))
-    assert "Männerstimme · Qwen3-TTS" in texte and "(fest)" in texte
-    assert not v.schalter.isChecked() and "Aus:" in v.text.text() and "15 Minuten" in v.text.text()
-    assert "liegt nicht auf dem Mac" in v.zustand.text() and v.zustand.property("art") == "rot"       # Qwen3-TTS fehlt (hier)
-    assert "Chatterbox wird nicht mehr benutzt" in v.hinweis.text() and "dieser Mac: 16 GB" in v.hinweis.text()
-    v.schalter.click(); bauen.app.processEvents()
+    r = f.einst_reiter
+    assert [r.tabText(i) for i in range(r.count())] == ["KAI", "Chat", "Heimnetz", "Allgemein"] and r.documentMode()
+    # jede Einstellung genau einmal — und an ihrem Platz
+    kai, chat, heim, allg = (r.widget(i) for i in range(4))
+    assert f.modell.window() is f and kai.isAncestorOf(f.modell) and kai.isAncestorOf(f.alles_knopf) and kai.isAncestorOf(f.verb_gruppe)
+    assert chat.isAncestorOf(f.chat.modell_wahl) and chat.isAncestorOf(f.chat_vorlesen_schalter) and chat.isAncestorOf(f.chat_mikro_schalter)
+    assert heim.isAncestorOf(f.heimnetz_karte)
+    assert allg.isAncestorOf(f.stimme) and allg.isAncestorOf(f.modelle_karte)
+    assert not f.chat.isAncestorOf(f.chat.modell_wahl)                  # nicht mehr im Chatfenster
+    texte = _texte(r)
+    for weg in ("KAI-Dienst", "Jan", "Chef", "Aussehen", "Stimme beim Start laden", "Chatterbox wird"):
+        assert weg not in texte, weg
+    # der Inhalt passt in die Seite (nichts seitlich abgeschnitten) — auch mit einem langen Rechnernamen (GitHub-Mac: 67 Zeichen)
+    lang = "sjc20-cw715-805853b2-bba7-4f6e-aa35-b7264cd218c2-12C5CE9E7CF9.local"
+    f.heimnetz.rechner = lang; f.heimnetz_karte.zeichnen()
+    for _ in range(5):
+        bauen.app.processEvents()
+    assert f.heimnetz_karte.adresse_name.text() == f"http://{lang}:8080" and lang in f.heimnetz_karte.adresse_name.toolTip()
+    seite = f.einstellungen_seite
+    inhalt = seite.widget() if hasattr(seite, "widget") else seite
+    breit = {r.tabText(i): r.widget(i).minimumSizeHint().width() for i in range(r.count())}
+    assert inhalt.minimumSizeHint().width() <= seite.viewport().width() + 2, (inhalt.minimumSizeHint().width(), seite.viewport().width(), breit)
+
+
+def test_reiter_kai_aufgaben_schalter(bauen, monkeypatch):
+    from datetime import datetime
+    f = bauen(ram=16)
+    f.einst_reiter.setCurrentIndex(f.einst_index["kai"]); bauen.app.processEvents()
+    assert list(f.aufgaben_schalter) == ["lesen", "chat", "hoeren", "sprechen"]
+    assert [s.accessibleName() for s in f.aufgaben_schalter.values()] == ["Lieferscheine lesen", "KI-Chat beantworten", "Mikrofon (Sprache erkennen)",
+                                                                  "Vorlesen / Vertonen"]
+    assert all(s.isChecked() for s in f.aufgaben_schalter.values())
+    assert "Vertonung der Erklärvideos" in f.vertonung_hinweis.text()
+    assert f.alles_knopf.text() in ("Alles starten", "Alles anhalten") and not hasattr(f, "start_knopf")
+    # „heute n · zuletzt …“ aus der Aktivität (nur Aufträge aus KAI)
+    jetzt = datetime.now()
+    f.protokoll.beendet(None, {"von": "Test", "art": "lesen", "ok": True, "id": 1})
+    f.protokoll.beendet(None, {"von": "Chat (Mac)", "art": "chat_mac", "ok": True})
+    f.aufgaben_zeichnen()
+    assert f.aufgaben_stand["lesen"].text() == f"heute 1 · zuletzt {jetzt:%H:%M}"
+    assert f.aufgaben_stand["chat"].text() == "heute 0"
+    # Stimme aus (Vorgabe) → beim Vorlesen/Vertonen steht es dabei
+    s = f.aufgaben_stand["sprechen"].text()
+    assert "Vorlesen: Stimme ausgeschaltet" in s and "Vertonen läuft" in s
+    # Schalter aus: gemerkt, an KAI gemeldet, Text „aus · nimmt keine Aufträge an“
+    gemeldet = []
+    monkeypatch.setattr(f, "kai_melden", lambda: gemeldet.append(dict(f.kai_zusatz()["aufgaben"])))
+    f.aufgaben_schalter["lesen"].click(); bauen.app.processEvents()
     from kai_ki import einstellungen
-    assert einstellungen.laden()["vorlesen_vorladen"] is True and "An:" in v.text.text()
-    # „Benutzt von“: Qwen3-TTS vom Vorlesen, Chatterbox von niemandem mehr
-    assert f.benutzt_von("qwen-klon") == ["Vorlesen"] and f.benutzt_von("chatterbox") == []
-    assert not hasattr(f, "sprecher_wahl") and not hasattr(f, "stimme_wahl")
-    for w in (v.schalter, f.modell, f.speichern_knopf, f.start_knopf):
+    assert einstellungen.laden()["kai_aufgaben"]["lesen"] is False and gemeldet[-1]["lesen"] is False
+    assert f.aufgaben_stand["lesen"].text() == "aus · nimmt keine Aufträge an"
+    assert f.kai_zusatz() == {"aufgaben": {"lesen": False, "chat": True, "hoeren": True, "sprechen": True}, "stimme_an": False}
+    # Stimme an → „Vorlesen: Stimme ausgeschaltet“ verschwindet, stimme_an geht mit
+    monkeypatch.setattr(f.sprecher_holen(), "vorladen_im_hintergrund", lambda *a, **k: None)
+    f.stimme.schalter.click(); bauen.app.processEvents()
+    assert "Stimme ausgeschaltet" not in f.aufgaben_stand["sprechen"].text() and f.kai_zusatz()["stimme_an"] is True
+    for w in (f.adresse, f.code, f.modell, f.speichern_knopf, f.alles_knopf, *f.aufgaben_schalter.values()):
         assert w.height() >= w.minimumSizeHint().height(), w
 
 
-def test_vorlesen_ab_24_gb_an(bauen):
+def test_reiter_chat_vorlesen_und_mikrofon(bauen):
+    f = bauen(ram=16)
+    assert f.chat_vorlesen_schalter.isChecked() and f.chat_mikro_schalter.isChecked()
+    f.chat_vorlesen_schalter.click(); f.chat_mikro_schalter.click(); bauen.app.processEvents()
+    from kai_ki import einstellungen
+    cfg = einstellungen.laden()
+    assert cfg["chat_vorlesen"] is False and cfg["chat_mikro"] is False
+    assert not f.chat.vorlesen_an() and not f.chat.mikro_an() and f.chat.mikro.isHidden()
+
+
+def test_stimme_fest_und_vorgabe_aus_auch_auf_grossen_macs(bauen):
     f = bauen(ram=64)
-    assert f.vorlesen.schalter.isChecked() and "An:" in f.vorlesen.text.text()
-    g = bauen(ram=64, cfg={"vorlesen_vorladen": False})                  # gewählt geht vor der Vorgabe
-    assert not g.vorlesen.schalter.isChecked()
+    v = f.stimme
+    assert v.title() == "Stimme zum Vorlesen"
+    texte = " ".join(w.text() for w in v.findChildren(type(v.zustand)))
+    assert "Männerstimme · Qwen3-TTS" in texte and "(fest" in texte
+    assert not v.schalter.isChecked() and v.schalter.accessibleName() == "Stimme geladen halten"         # Vorgabe aus — auch mit 64 GB
+    assert "Aus:" in v.text.text() and "Vertonen geht trotzdem" in v.text.text()
+    assert "liegt nicht auf dem Mac" in v.zustand.text() and v.zustand.property("art") == "rot"       # Qwen3-TTS fehlt (hier)
+    assert "15 Minuten nach dem letzten Vertonungsauftrag" in v.hinweis.text()
+    v.schalter.click(); bauen.app.processEvents()
+    from kai_ki import einstellungen
+    assert einstellungen.laden()["vorlesen_vorladen"] is True and "An:" in v.text.text()
+    # „Benutzt von“: Qwen3-TTS vom Vorlesen, Chatterbox von niemandem
+    assert f.benutzt_von("qwen-klon") == ["Vorlesen"] and f.benutzt_von("chatterbox") == []
+    assert not hasattr(f, "sprecher_wahl") and not hasattr(f, "stimme_wahl") and not hasattr(f, "vorlesen")
+    g = bauen(ram=16, cfg={"vorlesen_vorladen": True})                   # schon gemerkt (auch aus 0.1.34) → bleibt
+    assert g.stimme.schalter.isChecked()
+
+
+def test_modelle_nach_zweck_und_chatterbox_nur_zum_entfernen(bauen):
+    f = bauen(ram=16)
+    ml = f.modellliste
+    texte = _texte(f.modelle_karte)
+    for g in ("Antworten", "Vorlesen", "Mikrofon", "Nicht mehr benutzt", "Wofür"):
+        assert g in texte, g
+    assert "Qwen3-TTS Stimmentwurf" in texte and "nur einmal nötig" in texte
+    assert "chatterbox" in ml.zeilen and "chatterbox" in ml.knoepfe and ml.knoepfe["chatterbox"].text().startswith("Entfernen")
+    assert ml.knoepfe["chatterbox"].isEnabled()
+
+
+def test_modelle_ohne_chatterbox_keine_zeile(bauen, monkeypatch):
+    from kai_ki import modelle
+    monkeypatch.setattr(modelle, "auf_dem_mac", lambda mid: mid == "llm:qwen35-9b")
+    f = bauen(ram=16)
+    assert "chatterbox" not in f.modellliste.zeilen and "Nicht mehr benutzt" not in _texte(f.modelle_karte)
 
 
 def test_heimnetz_gruppe(bauen, monkeypatch):
     f = bauen(ram=16, cfg={"heimnetz": {"port": freier_port()}})
     h = f.heimnetz_karte
     app = bauen.app
+    f.einst_reiter.setCurrentIndex(f.einst_index["heimnetz"]); app.processEvents()
     assert h.title() == "Chat im Heimnetz" and not h.an.isChecked() and h.stand.text() == "aus" and not f.heimnetz.laeuft()
     assert h.adresse_name.text().startswith("http://") and h.adresse_name.text().endswith(f".local:{h.e['port']}")
-    assert h.quelle_knoepfe["eigen"].isChecked() and h.quelle_knoepfe["eigen"].text().startswith("Eigenes Modell · ")
-    assert not h.jan_zeile.isVisibleTo(h)
+    assert not hasattr(h, "quelle_knoepfe") and not hasattr(h, "jan_zeile") and "Jan" not in _texte(h)
+    assert "Antwortmodell des Chats" in h.antworten.text()
     assert "bis zu <b>1</b> Frage gleichzeitig" in h.gleichzeitig.text() and "16 GB" in h.gleichzeitig.text()
-    # Anmeldung: je Person (Vorgabe) zeigt die Zugänge, „ohne“ die Warnung, „alle“ das gemeinsame Kennwort
-    assert h.anm_knoepfe["person"].isChecked() and h.zugaenge_box.isVisibleTo(h) and not h.warnung.isVisibleTo(h)
+    # Anmeldung: „Benutzer mit Kennwort“ (Vorgabe) oder „Ohne Kennwort“ (gelbe Warnung) — sonst nichts
+    assert [b.text() for b in h.anm_knoepfe.values()] == ["Benutzer mit Kennwort", "Ohne Kennwort"]
+    assert h.anm_knoepfe["benutzer"].isChecked() and all(w.isVisibleTo(h) for w in h.benutzer_reihe) and not h.warnung.isVisibleTo(h)
+    assert h.benutzer_text.text() == "noch kein Benutzer festgelegt" and h.benutzer_knopf.text() == "Festlegen …"
 
     class Dialog:
         def __init__(self, eltern, titel, mit_name, entfernen_text=""):
             from PySide6.QtWidgets import QLineEdit
-            self.name, self.kennwort = QLineEdit("Chef"), QLineEdit("geheim123")
-            from PySide6.QtCore import QObject, Signal
-
-            class Bote(QObject):
-                entfernen = Signal()
-            self._b = Bote(); self.entfernen = self._b.entfernen
+            self.titel = titel
+            self.name, self.kennwort = QLineEdit(""), QLineEdit("geheim123")
             _BEHALTEN.append(self)   # nie mitten im Lauf vom Speicherbereiniger löschen lassen (Qt-Objekte ohne Eltern → Absturz im Ereignisfilter)
 
         def exec(self):
             from PySide6.QtWidgets import QDialog
+            if not self.name.text():
+                self.name.setText("Familie")
             return QDialog.Accepted
     h.dialog_bauen = Dialog
-    h.neu_knopf.click(); app.processEvents()
-    assert [z["name"] for z in f.heimnetz.zugaenge.liste()] == ["Chef"] and h.zugang_knoepfe
+    h.benutzer_knopf.click(); app.processEvents()
+    b = f.heimnetz.zugaenge.benutzer()
+    assert b["name"] == "Familie" and "<b>Familie</b> · Kennwort gesetzt" in h.benutzer_text.text() and h.benutzer_knopf.text() == "Ändern …"
+    erste_id = b["id"]
+    h.benutzer_knopf.click(); app.processEvents()                       # ändern: Name vorbelegt, gleicher Benutzer
+    assert f.heimnetz.zugaenge.benutzer()["id"] == erste_id and f.heimnetz.zugaenge.benutzer()["name"] == "Familie"
     h.anm_knoepfe["ohne"].click(); app.processEvents()
-    assert h.warnung.isVisibleTo(h) and not h.zugaenge_box.isVisibleTo(h) and "jeder im WLAN" in h.warnung.text()
-    h.anm_knoepfe["alle"].click(); app.processEvents()                  # noch kein gemeinsames Kennwort → wird gleich festgelegt
-    assert f.heimnetz.zugaenge.alle_gesetzt() and h.alle_text.text() == "••••••••"
-    h.anm_knoepfe["person"].click(); app.processEvents()
-    # Jan.ai: eigene Zeile nur mit Quelle Jan
-    h.quelle_knoepfe["jan"].click(); app.processEvents()
-    assert h.jan_zeile.isVisibleTo(h) and f.cfg["heimnetz"]["quelle"] == "jan" and h.jan_url.text() == "http://127.0.0.1:1337/v1"
-    h.quelle_knoepfe["eigen"].click(); app.processEvents()
+    assert h.warnung.isVisibleTo(h) and not any(w.isVisibleTo(h) for w in h.benutzer_reihe) and "jeder im WLAN" in h.warnung.text()
+    h.anm_knoepfe["benutzer"].click(); app.processEvents()             # Benutzer gibt es schon → kein Dialog
+    assert f.cfg["heimnetz"]["anmeldung"] == "benutzer"
+    # Vorlesen im Heimnetz: Vorgabe an, aus → gemerkt
+    assert h.vorlesen.isChecked()
+    h.vorlesen.click(); app.processEvents()
+    assert f.cfg["heimnetz"]["vorlesen"] is False
     # Anbieten: Server läuft, Stand zeigt die angemeldeten Geräte
     h.an.click(); app.processEvents()
     assert f.heimnetz.laeuft() and h.stand.text() == "läuft · 0 Geräte angemeldet" and h.stand.property("art") == "gruen"
     import requests
-    r = requests.get(f"http://127.0.0.1:{h.e['port']}/api/stand", timeout=5)
-    assert r.json()["anmeldung"] == "person"
-    # mehrmals Ereignisse abarbeiten: nach dem Ein-/Ausblenden wächst die Seite über mehrere Ebenen (Gruppe → Seite → Scrollbereich),
-    # je Ebene ein eigener Durchlauf — in der App erledigt das die laufende Ereignisschleife (auf dem Mac reichte einer nicht)
+    st = requests.get(f"http://127.0.0.1:{h.e['port']}/api/stand", timeout=5).json()
+    assert st["anmeldung"] == "benutzer" and st["vorlesen"] is False
     for _ in range(10):
         app.processEvents()
-    def diag():
-        from PySide6.QtWidgets import QApplication as _A
-        b, g = h.zugaenge_box, h
-        zeile = next((r for r in range(g.raster.rowCount()) if g.raster.itemAtPosition(r, 1) and g.raster.itemAtPosition(r, 1).widget() is b), -1)
-        seite = f.einstellungen_seite
-        inhalt = seite.widget() if hasattr(seite, "widget") else seite
-        return dict(plattform=_A.platformName(), knopf=(h.neu_knopf.geometry().getRect(), h.neu_knopf.minimumSizeHint().height(),
-                    h.neu_knopf.sizeHint().height(), h.neu_knopf.isVisible()),
-                    box=(b.geometry().getRect(), b.minimumHeight(), b.minimumSizeHint().height(), b.sizeHint().height(), b.isVisible()),
-                    raster_zeile=(zeile, g.raster.cellRect(zeile, 1).getRect() if zeile >= 0 else None),
-                    zugaenge=[(r, [g2.geometry().getRect() for g2 in [h.zugaenge_raster.itemAtPosition(r, c).widget()
-                               for c in range(3) if h.zugaenge_raster.itemAtPosition(r, c)] if g2]) for r in range(h.zugaenge_raster.rowCount())],
-                    gruppe=(g.geometry().getRect(), g.minimumSizeHint().height(), g.layout().totalHeightForWidth(g.width()), g.minimumHeight()), inhalt=(inhalt.geometry().getRect(), inhalt.minimumSizeHint().height()),
-                    fenster=f.geometry().getRect())
-    for w in (h.an, h.port, h.adresse_name, h.neu_knopf, *h.quelle_knoepfe.values(), *h.anm_knoepfe.values()):
-        assert w.height() >= w.minimumSizeHint().height(), f"{getattr(w, 'text', lambda: '')()} {w.height()} < {w.minimumSizeHint().height()} · {diag()!s}"
+    for w in (h.an, h.port, h.adresse_name, h.benutzer_knopf, h.vorlesen, *h.anm_knoepfe.values()):
+        assert w.height() >= w.minimumSizeHint().height(), f"{getattr(w, 'text', lambda: '')()} {w.height()} < {w.minimumSizeHint().height()}"
     # Wischen über das Zahlenfeld „Anschluss“ ändert den Wert nicht (wie bei den Auswahlfeldern)
     from PySide6.QtCore import QPoint, QPointF, Qt
     from PySide6.QtGui import QWheelEvent

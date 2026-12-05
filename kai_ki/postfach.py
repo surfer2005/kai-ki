@@ -949,7 +949,7 @@ class MailVorschlagslauf:
                      "grund": f"KI: {str(ex)[:150]}"}
                 erg["eintraege"].append(e); self.eintrag(e)
                 if folge >= 3:
-                    erg["fehler"] = "Die KI antwortet nicht mehr (dreimal hintereinander). Läuft das Modell noch? Einstellungen → KAI-Dienst prüfen."
+                    erg["fehler"] = "Die KI antwortet nicht mehr (dreimal hintereinander). Läuft das Modell noch? Einstellungen → KAI prüfen."
                     return
                 continue
             e = af.eintrag_aus_antwort(basis, {**antwort, "name": None})

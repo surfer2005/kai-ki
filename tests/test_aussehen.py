@@ -51,8 +51,8 @@ def test_symbole_in_beiden_modi(app):
 
 
 def test_seitenleiste_wie_reiter(app, tmp_path, monkeypatch):
-    """0.1.27 (Klick-Dummy): Chat · Aktivität · Training · Aufräumen, ganz unten Einstellungen; KAI-Dienst wirkt erst mit „Speichern“;
-    Wischen über ein Auswahlfeld ändert nichts."""
+    """0.1.27 (Klick-Dummy): Chat · Aktivität · Training · Aufräumen, ganz unten Einstellungen; das Antwortmodell für KAI wirkt erst mit
+    „Speichern“; Wischen über ein Auswahlfeld ändert nichts."""
     monkeypatch.setenv("KAI_KI_ORDNER", str(tmp_path))
     from kai_ki import einstellungen, modelle
     monkeypatch.setattr(einstellungen, "ORDNER", tmp_path)
@@ -79,15 +79,18 @@ def test_seitenleiste_wie_reiter(app, tmp_path, monkeypatch):
         modelle_text = [f.modell.itemText(i) for i in range(f.modell.count())]
         assert modelle_text[0].startswith("Qwen3.5 9B") and modelle_text[-1] == "Weitere Modelle laden …" and len(modelle_text) == 2
         assert not f.speichern_knopf.isEnabled() and f.speichern_knopf.text() == "✓ Gespeichert"
-        # 0.1.34: keine Sprecher-/Stimmenwahl mehr im KAI-Dienst — feste Stimme unter „Vorlesen“
+        # 0.1.34: keine Sprecher-/Stimmenwahl mehr — feste Stimme; ab 0.1.35 unter Einstellungen → Allgemein → „Stimme zum Vorlesen“
         assert not hasattr(f, "sprecher_wahl") and not hasattr(f, "stimme_wahl")
-        assert any("Männerstimme · Qwen3-TTS" in w.text() for w in f.vorlesen.findChildren(QtWidgets.QLabel))
+        assert any("Männerstimme · Qwen3-TTS" in w.text() for w in f.stimme.findChildren(QtWidgets.QLabel))
+        # 0.1.35: Einstellungen in Reitern KAI · Chat · Heimnetz · Allgemein (Klick-Dummy Version 8)
+        assert [f.einst_reiter.tabText(i) for i in range(f.einst_reiter.count())] == ["KAI", "Chat", "Heimnetz", "Allgemein"]
         j = f.modell.findData("qwen35-9b"); f.modell.setCurrentIndex(j); f.modell.activated.emit(j); app.processEvents()
         assert not f.speichern_knopf.isEnabled()                                    # unverändert → nichts zu speichern
         # „Weitere Modelle laden …“ führt zu Einstellungen → Modelle
         r.setCurrentIndex(0); k = f.modell.findData(f.WEITERE); f.modell.setCurrentIndex(k); f.modell.activated.emit(k)
         app.processEvents()
         assert r.currentIndex() == f.einstellungen_index and f.modell.currentData() == "qwen35-9b"
+        assert f.einst_reiter.currentIndex() == f.einst_index["allgemein"]          # Modelle stehen unter „Allgemein“
         # Wischen über ein Auswahlfeld ändert nichts (02.12.: so wurde das KAI-Modell versehentlich umgestellt)
         from PySide6.QtCore import QPoint, QPointF, Qt
         from PySide6.QtGui import QWheelEvent

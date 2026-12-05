@@ -1,7 +1,8 @@
 """Chat im Heimnetz (ab 0.1.34, Peter 2026-12-05, Klick-Dummy „KAI KI · Aufräumen, Chat und Vorlesen“, Reiter „Chat im Heimnetz“):
-für einen Mac OHNE KAI-Verbindung (z. B. beim Chef zu Hause). Die App bietet im eigenen Netz EINE Chat-Seite für den Browser an —
-an jedem Rechner, Tablet oder Handy im WLAN. Antworten kommen vom eigenen Modell der App oder von Jan.ai; Vorlesen mit der festen
-Stimme; mit HTTPS (eigenes Zertifikat) auch das Mikrofon (erkannt auf dem Mac mit Whisper).
+für einen Mac OHNE KAI-Verbindung (z. B. zu Hause). Die App bietet im eigenen Netz EINE Chat-Seite für den Browser an — an jedem
+Rechner, Tablet oder Handy im WLAN. Antworten kommen vom Antwortmodell des Chats der App; Vorlesen mit der festen Stimme (abschaltbar);
+mit HTTPS (eigenes Zertifikat) auch das Mikrofon (erkannt auf dem Mac mit Whisper). Ab 0.1.35 (Klick-Dummy Version 8): Jan.ai ist
+entfallen, Anmeldung nur noch „Benutzer mit Kennwort“ (EIN fester Benutzer) oder „Ohne Kennwort“, Gespräche lassen sich löschen.
 
 Aufbau: reiner Teil ohne Qt — Webserver aus der Standardbibliothek (ThreadingHTTPServer), keine neuen Abhängigkeiten. Die Seite
 selbst steht in heimnetz_seite.py, der QR-Code in heimnetz_qr.py, die Einstellungen der App in heimnetzfenster.py.
@@ -9,8 +10,8 @@ selbst steht in heimnetz_seite.py, der QR-Code in heimnetz_qr.py, die Einstellun
 Sicherheit:
 - Nur das Heimnetz: Anfragen von außerhalb privater Adressen werden abgewiesen (eine Portfreigabe im Router ist nicht nötig und
   nicht gedacht). Feste Wege, keine Dateiauslieferung (keine Pfad-Tricks möglich), Größe jeder Anfrage begrenzt.
-- Anmeldung wählbar: je Person (Vorgabe; Gespräche je Zugang getrennt) · ein Kennwort für alle (alle sehen dieselben Gespräche) ·
-  ohne Kennwort (jeder im WLAN). Kennwörter nur als scrypt-Hash mit Salz; Sitzung als Cookie (HttpOnly, SameSite=Strict, bei HTTPS
+- Anmeldung wählbar: Benutzer mit Kennwort (Vorgabe; ein Name und ein Kennwort, in der App festgelegt) · ohne Kennwort (jeder im
+  WLAN). Kennwörter nur als scrypt-Hash mit Salz; Sitzung als Cookie (HttpOnly, SameSite=Strict, bei HTTPS
   Secure), „angemeldet bleiben“ 30 Tage; nach 5 Fehlversuchen 15 Minuten Sperre. Jede Änderung (POST) braucht den Kopf
   „X-KAI-KI: 1“, den eine fremde Seite nicht setzen darf.
 - HTTPS: eigene kleine Zertifizierungsstelle (nur für .local-Namen und private Adressen gültig — Name Constraints), damit ein
@@ -38,16 +39,14 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
-import requests
 
 from . import einstellungen
 from .gespraech import system_text, vorlese_text
 
-VORGABE = {"an": False, "port": 8080, "quelle": "eigen", "jan_url": "http://127.0.0.1:1337/v1", "jan_modell": "",
-           "anmeldung": "person", "https": False}
-ANMELDUNGEN = ("person", "alle", "ohne")
-ANMELDUNG_NAME = {"person": "Je Person", "alle": "Ein Kennwort für alle", "ohne": "Ohne Kennwort"}
-QUELLEN = ("eigen", "jan")
+VORGABE = {"an": False, "port": 8080, "anmeldung": "benutzer", "https": False, "vorlesen": True}
+ANMELDUNGEN = ("benutzer", "ohne")
+ANMELDUNG_NAME = {"benutzer": "Benutzer mit Kennwort", "ohne": "Ohne Kennwort"}
+ALTE_ANMELDUNGEN = ("person", "alle")       # bis 0.1.34 — werden zu „benutzer“ (Zugaenge.uebernehmen)
 COOKIE = "kaiki_sitzung"
 SITZUNG_LANG_S = 30 * 24 * 3600              # „angemeldet bleiben“
 SITZUNG_KURZ_S = 12 * 3600                   # ohne „angemeldet bleiben“ (Cookie nur bis der Browser schließt)
@@ -58,8 +57,9 @@ MAX_TON = 8 * 1024 * 1024                    # Mikrofon: 2 Minuten WAV 16 kHz mo
 MAX_FRAGE = 8000                             # Zeichen je Frage
 KENNWORT_MIN = 6
 GID = re.compile(r"[0-9A-Za-z-]{6,40}")
-SCHLUESSELBUND_DIENST = "de.bsb.kai-ki.heimnetz"
+SCHLUESSELBUND_DIENST = "de.bsb.kai-ki.heimnetz"      # bis 0.1.34 lag hier der API-Schlüssel von Jan.ai — wird einmal entfernt
 JAN_SCHLUESSEL = "jan/api-schluessel"
+VORLESEN_AUS = "Vorlesen ist im Heimnetz ausgeschaltet."
 
 
 class HeimnetzFehler(Exception):
@@ -73,34 +73,19 @@ def ordner() -> Path:
 
 
 def einstellung(cfg: dict) -> dict:
-    """Einstellung „Chat im Heimnetz“ aus den App-Einstellungen, geprüft und mit Vorgaben."""
-    e = {**VORGABE, **(cfg.get("heimnetz") or {})}
-    e["an"] = bool(e["an"]); e["https"] = bool(e["https"])
+    """Einstellung „Chat im Heimnetz“ aus den App-Einstellungen, geprüft und mit Vorgaben. Ältere Anmeldearten (je Person, ein Kennwort
+    für alle) gelten als „benutzer“; Angaben zu Jan.ai (bis 0.1.34) werden nicht mehr gelesen."""
+    roh = cfg.get("heimnetz") or {}
+    e = {**VORGABE, **{k: v for k, v in roh.items() if k in VORGABE}}
+    e["an"] = bool(e["an"]); e["https"] = bool(e["https"]); e["vorlesen"] = bool(e["vorlesen"])
     try:
         e["port"] = int(e["port"])
     except (TypeError, ValueError):
         e["port"] = VORGABE["port"]
     if not 1024 <= e["port"] <= 65535:
         e["port"] = VORGABE["port"]
-    e["anmeldung"] = e["anmeldung"] if e["anmeldung"] in ANMELDUNGEN else "person"
-    e["quelle"] = e["quelle"] if e["quelle"] in QUELLEN else "eigen"
-    e["jan_url"] = jan_adresse(e["jan_url"]) or VORGABE["jan_url"]
+    e["anmeldung"] = e["anmeldung"] if e["anmeldung"] in ANMELDUNGEN else "benutzer"
     return e
-
-
-def jan_adresse(text: str) -> str:
-    """Adresse von Jan.ai ordnen: „127.0.0.1:1337“ → „http://127.0.0.1:1337/v1“. Nur http(s) mit Rechner."""
-    a = (text or "").strip().rstrip("/")
-    if not a:
-        return ""
-    if "://" not in a:
-        a = "http://" + a
-    u = urlparse(a)
-    if u.scheme not in ("http", "https") or not u.hostname:
-        return ""
-    if not u.path or u.path == "/":
-        a += "/v1"
-    return a
 
 
 def jetzt_iso() -> str:
@@ -165,7 +150,9 @@ def _json_schreiben(p: Path, daten) -> None:
 
 
 class Zugaenge:
-    """Zugänge (je Person) und das gemeinsame Kennwort (Art „ein Kennwort für alle“) — nur Hashes, Datei nur für den Benutzer lesbar."""
+    """Der EINE Benutzer der Anmeldeart „Benutzer mit Kennwort“ (0.1.35) — Name und Kennwort-Hash, Datei nur für den Benutzer lesbar.
+    Bis 0.1.34 gab es mehrere Zugänge („je Person“) bzw. ein gemeinsames Kennwort („ein Kennwort für alle“) — `uebernehmen` macht
+    daraus einmal den Benutzer (s. dort)."""
 
     def __init__(self, datei: Path | None = None):
         self.datei = datei or (ordner() / "zugaenge.json")
@@ -173,17 +160,18 @@ class Zugaenge:
 
     def _laden(self) -> dict:
         d = _json_lesen(self.datei, {})
-        d.setdefault("personen", {}); d.setdefault("alle", None)
-        return d
+        return d if isinstance(d, dict) else {}
 
-    def liste(self) -> list[dict]:
-        """[{id, name, zuletzt}] nach Name."""
-        d = self._laden()
-        return sorted(({"id": k, "name": v.get("name", ""), "zuletzt": v.get("zuletzt"), "angelegt": v.get("angelegt")}
-                       for k, v in d["personen"].items()), key=lambda x: x["name"].lower())
+    def benutzer(self) -> dict | None:
+        """{id, name, zuletzt, angelegt} oder None (noch nicht festgelegt)."""
+        b = self._laden().get("benutzer")
+        if not isinstance(b, dict) or not b.get("kennwort"):
+            return None
+        return {"id": b["id"], "name": b.get("name", ""), "zuletzt": b.get("zuletzt"), "angelegt": b.get("angelegt")}
 
     def name(self, zid: str) -> str:
-        return (self._laden()["personen"].get(zid) or {}).get("name", "")
+        b = self.benutzer()
+        return b["name"] if b and b["id"] == zid else ""
 
     @staticmethod
     def _name_pruefen(name: str) -> str:
@@ -197,61 +185,58 @@ class Zugaenge:
         if len(kennwort or "") < KENNWORT_MIN:
             raise HeimnetzFehler(f"Kennwort: mindestens {KENNWORT_MIN} Zeichen.")
 
-    def anlegen(self, name: str, kennwort: str) -> str:
+    def benutzer_setzen(self, name: str, kennwort: str) -> str:
+        """Benutzer festlegen bzw. Name/Kennwort ändern → ID. Die ID (= Ordner der Gespräche) bleibt beim Ändern dieselbe."""
         n = self._name_pruefen(name); self._kennwort_pruefen(kennwort)
         with self._sperre:
             d = self._laden()
-            if any(v.get("name", "").lower() == n.lower() for v in d["personen"].values()):
-                raise HeimnetzFehler(f"Den Zugang „{n}“ gibt es schon.")
-            zid = secrets.token_hex(6)
-            d["personen"][zid] = {"name": n, "kennwort": kennwort_hash(kennwort), "angelegt": jetzt_iso(), "zuletzt": None}
+            alt = d.get("benutzer") if isinstance(d.get("benutzer"), dict) else {}
+            zid = alt.get("id") or secrets.token_hex(6)
+            d["benutzer"] = {"id": zid, "name": n, "kennwort": kennwort_hash(kennwort), "angelegt": alt.get("angelegt") or jetzt_iso(),
+                             "zuletzt": alt.get("zuletzt")}
             _json_schreiben(self.datei, d)
         return zid
 
-    def kennwort_setzen(self, zid: str, kennwort: str) -> None:
-        self._kennwort_pruefen(kennwort)
-        with self._sperre:
-            d = self._laden()
-            if zid not in d["personen"]:
-                raise HeimnetzFehler("Zugang nicht gefunden.")
-            d["personen"][zid]["kennwort"] = kennwort_hash(kennwort)
-            _json_schreiben(self.datei, d)
-
-    def entfernen(self, zid: str) -> None:
-        with self._sperre:
-            d = self._laden()
-            d["personen"].pop(zid, None)
-            _json_schreiben(self.datei, d)
-
     def pruefen(self, name: str, kennwort: str) -> str | None:
-        """Anmeldung je Person → Zugangs-ID oder None."""
-        d = self._laden()
+        """Anmeldung → ID des Benutzers oder None. Name ohne Groß-/Kleinschreibung."""
+        d = self._laden().get("benutzer")
         n = re.sub(r"\s+", " ", name or "").strip().lower()
-        zid = next((k for k, v in d["personen"].items() if v.get("name", "").lower() == n), None)
-        if zid and kennwort_pruefen(kennwort, d["personen"][zid].get("kennwort")):
-            return zid
-        if not zid:
+        if isinstance(d, dict) and d.get("name", "").lower() == n and kennwort_pruefen(kennwort, d.get("kennwort")):
+            return d["id"]
+        if not (isinstance(d, dict) and d.get("name", "").lower() == n):
             kennwort_pruefen(kennwort, {"art": "scrypt", "salz": "00" * 16, "hash": "00"})   # gleiche Rechenzeit, verrät nichts
         return None
 
     def zuletzt_merken(self, zid: str) -> None:
         with self._sperre:
             d = self._laden()
-            if zid in d["personen"]:
-                d["personen"][zid]["zuletzt"] = jetzt_iso(); _json_schreiben(self.datei, d)
+            if isinstance(d.get("benutzer"), dict) and d["benutzer"].get("id") == zid:
+                d["benutzer"]["zuletzt"] = jetzt_iso(); _json_schreiben(self.datei, d)
 
-    def alle_setzen(self, kennwort: str) -> None:
-        self._kennwort_pruefen(kennwort)
+    def uebernehmen(self, alte_art: str | None = None) -> bool:
+        """Einmal beim Start (0.1.35): aus den Zugängen bis 0.1.34 den EINEN Benutzer machen. „je Person“ → der zuletzt benutzte Zugang
+        (sonst der zuerst angelegte), „ein Kennwort für alle“ → Benutzer „Benutzer“ mit demselben Kennwort-Hash. Die ID bleibt — damit
+        bleiben dessen Gespräche. Weitere alte Zugänge entfallen (ihre Gespräche bleiben unberührt auf dem Mac). → True = übernommen."""
         with self._sperre:
             d = self._laden()
-            d["alle"] = {"kennwort": kennwort_hash(kennwort), "geaendert": jetzt_iso()}
-            _json_schreiben(self.datei, d)
-
-    def alle_gesetzt(self) -> bool:
-        return bool(self._laden().get("alle"))
-
-    def alle_pruefen(self, kennwort: str) -> bool:
-        return kennwort_pruefen(kennwort, (self._laden().get("alle") or {}).get("kennwort"))
+            if "benutzer" in d or not (d.get("personen") or d.get("alle")):
+                return False
+            personen = d.get("personen") or {}
+            alle = d.get("alle") if isinstance(d.get("alle"), dict) else None
+            b = None
+            if personen and (alte_art != "alle" or not alle):
+                if any(v.get("zuletzt") for v in personen.values()):
+                    zid, p = max(personen.items(), key=lambda kv: kv[1].get("zuletzt") or "")
+                else:
+                    zid, p = min(personen.items(), key=lambda kv: kv[1].get("angelegt") or "")
+                b = {"id": zid, "name": p.get("name", "Benutzer"), "kennwort": p.get("kennwort"), "angelegt": p.get("angelegt"),
+                     "zuletzt": p.get("zuletzt")}
+            elif alle and alle.get("kennwort"):
+                b = {"id": "alle", "name": "Benutzer", "kennwort": alle["kennwort"], "angelegt": alle.get("geaendert"), "zuletzt": None}
+            if not b or not b.get("kennwort"):
+                return False
+            _json_schreiben(self.datei, {"benutzer": b, "uebernommen": jetzt_iso()})
+        return True
 
 
 class Sitzungen:
@@ -376,6 +361,14 @@ class Ablage:
     def laden(self, zugang: str, gid: str) -> dict | None:
         g = _json_lesen(self._datei(zugang, gid), None)
         return g if isinstance(g, dict) else None
+
+    def loeschen(self, zugang: str, gid: str) -> bool:
+        """Gespräch dieses Zugangs löschen → True, wenn es eines gab."""
+        f = self._datei(zugang, gid)
+        if not f.is_file():
+            return False
+        f.unlink()
+        return True
 
     def speichern(self, zugang: str, g: dict) -> dict:
         from .verlauf import neue_id, titel_vorlaeufig
@@ -525,103 +518,16 @@ def mobileconfig(ca_der: bytes, rechner: str) -> bytes:
 
 
 # ---------- Antworten ----------
-def jan_modelle(url: str, schluessel: str = "", timeout: float = 8) -> list[str]:
-    """„Prüfen“: GET <Jan>/models → Modellnamen. Wirft HeimnetzFehler mit verständlichem Text."""
-    a = jan_adresse(url)
-    if not a:
-        raise HeimnetzFehler("Adresse von Jan.ai fehlt oder ist ungültig (z. B. http://127.0.0.1:1337/v1).")
-    kopf = {"Authorization": f"Bearer {schluessel}"} if schluessel else {}
+def jan_schluessel_entfernen(lauf=subprocess.run) -> None:
+    """Jan.ai ist entfallen (0.1.35): den bis 0.1.34 im Schlüsselbund abgelegten API-Schlüssel einmal entfernen (nur auf dem Mac;
+    nicht vorhanden oder kein Mac = nichts zu tun)."""
+    if sys.platform != "darwin" or not os.path.exists("/usr/bin/security"):
+        return
     try:
-        r = requests.get(f"{a}/models", headers=kopf, timeout=timeout)
-    except requests.RequestException as e:
-        raise HeimnetzFehler(f"Jan.ai nicht erreichbar unter {a} ({e.__class__.__name__}) — läuft Jan, ist der lokale API-Server an?") from e
-    if r.status_code in (401, 403):
-        raise HeimnetzFehler("Jan.ai lehnt ab: API-Schlüssel falsch oder fehlt.")
-    if r.status_code >= 400:
-        raise HeimnetzFehler(f"Jan.ai antwortet mit Fehler {r.status_code}.")
-    try:
-        daten = r.json().get("data") or []
-    except ValueError:
-        raise HeimnetzFehler("Jan.ai antwortet nicht wie erwartet (kein JSON).") from None
-    return [m.get("id") for m in daten if isinstance(m, dict) and m.get("id")]
-
-
-def jan_chat(url: str, schluessel: str, modell: str, nachrichten: list, beim_schreiben, timeout=(10, 900)) -> tuple[str, int, int]:
-    """Frage an Jan.ai (OpenAI-kompatibel, gestreamt). beim_schreiben(stück) → False = abbrechen. → Text, Tokens ein/aus."""
-    if not modell:
-        raise HeimnetzFehler("Für Jan.ai ist kein Modell gewählt — in KAI KI unter Einstellungen → Chat im Heimnetz „Prüfen“.")
-    kopf = {"Authorization": f"Bearer {schluessel}"} if schluessel else {}
-    anfrage = {"model": modell, "messages": nachrichten, "stream": True, "max_tokens": 1500, "temperature": 0.4}
-    text, ein, aus = "", 0, 0
-    try:
-        with requests.post(f"{jan_adresse(url)}/chat/completions", json=anfrage, headers=kopf, stream=True, timeout=timeout) as r:
-            if r.status_code >= 400:
-                raise HeimnetzFehler(f"Jan.ai: Fehler {r.status_code} — {r.text[:200]}")
-            r.encoding = "utf-8"
-            for zeile in r.iter_lines(decode_unicode=True):
-                if not zeile or not zeile.startswith("data:"):
-                    continue
-                daten = zeile[5:].strip()
-                if daten == "[DONE]":
-                    break
-                try:
-                    j = json.loads(daten)
-                except ValueError:
-                    continue
-                for c in j.get("choices") or []:
-                    stueck = (c.get("delta") or {}).get("content")
-                    if stueck:
-                        text += stueck
-                        if not beim_schreiben(stueck):
-                            return text, ein, aus
-                u = j.get("usage") or {}
-                ein, aus = int(u.get("prompt_tokens") or ein), int(u.get("completion_tokens") or aus)
-    except requests.RequestException as e:
-        raise HeimnetzFehler(f"Jan.ai nicht erreichbar ({e.__class__.__name__}).") from e
-    return text, ein, aus
-
-
-# ---------- Schlüsselbund (API-Schlüssel von Jan) ----------
-def schluesselbund_standard():
-    """Auf dem Mac der Schlüsselbund (Dienst de.bsb.kai-ki.heimnetz), sonst nur Arbeitsspeicher (Entwicklung/Prüfung)."""
-    from . import schluesselbund as sb
-    if sys.platform == "darwin" and os.path.exists(sb.PROGRAMM):
-        return _MacSchluessel()
-    return sb.Arbeitsspeicher()
-
-
-class _MacSchluessel:
-    """Wie schluesselbund.MacSchluesselbund (über /usr/bin/security, s. dort warum), nur mit eigenem Dienst für den Heimnetz-Chat."""
-    bleibend = True
-
-    def _lauf(self, argumente: list, geheim: str = ""):
-        from . import schluesselbund as sb
-        try:
-            return subprocess.run([sb.PROGRAMM, *argumente], capture_output=True, text=True, timeout=30)
-        except (OSError, subprocess.SubprocessError) as ex:
-            raise sb.SchluesselbundFehler(f"Schlüsselbund nicht erreichbar: {sb.bereinigen(ex, geheim)}") from None
-
-    def speichern(self, konto: str, wert: str) -> None:
-        from . import schluesselbund as sb
-        r = self._lauf(["add-generic-password", "-U", "-a", konto, "-s", SCHLUESSELBUND_DIENST, "-l", "KAI KI – Chat im Heimnetz",
-                        "-w", sb._verpacken(wert)], wert)
-        if r.returncode != 0:
-            raise sb.SchluesselbundFehler(f"Schlüsselbund: Speichern ging nicht ({sb.bereinigen(r.stderr, wert).strip()[:200]})")
-
-    def lesen(self, konto: str) -> str | None:
-        from . import schluesselbund as sb
-        r = self._lauf(["find-generic-password", "-a", konto, "-s", SCHLUESSELBUND_DIENST, "-w"])
-        if r.returncode == sb.NICHT_GEFUNDEN:
-            return None
-        if r.returncode != 0:
-            raise sb.SchluesselbundFehler(f"Schlüsselbund: Lesen ging nicht ({(r.stderr or '').strip()[:200]})")
-        return sb._auspacken(r.stdout)
-
-    def loeschen(self, konto: str) -> None:
-        from . import schluesselbund as sb
-        r = self._lauf(["delete-generic-password", "-a", konto, "-s", SCHLUESSELBUND_DIENST])
-        if r.returncode not in (0, sb.NICHT_GEFUNDEN):
-            raise sb.SchluesselbundFehler(f"Schlüsselbund: Entfernen ging nicht ({(r.stderr or '').strip()[:200]})")
+        lauf(["/usr/bin/security", "delete-generic-password", "-a", JAN_SCHLUESSEL, "-s", SCHLUESSELBUND_DIENST], capture_output=True,
+             timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        pass
 
 
 # ---------- Webserver ----------
@@ -696,7 +602,7 @@ class HeimnetzDienst:
     engine_holen() → Engine (eigenes Modell), sprecher_holen() → SprecherWahl, hoerer_holen() → Hoerer."""
 
     def __init__(self, cfg: dict, engine_holen=None, sprecher_holen=None, hoerer_holen=None, ram_gb: int | None = None,
-                 protokoll=None, schluesselbund=None, melden=lambda t: None, plaetze: int | None = None):
+                 protokoll=None, melden=lambda t: None, plaetze: int | None = None):
         from .engine import parallel_plaetze
         self.cfg = cfg
         self.engine_holen, self.sprecher_holen, self.hoerer_holen = engine_holen, sprecher_holen, hoerer_holen
@@ -704,8 +610,8 @@ class HeimnetzDienst:
         self.plaetze = plaetze or parallel_plaetze(ram_gb)
         self.protokoll = protokoll
         self.melden = melden
-        self.sb = schluesselbund or schluesselbund_standard()
         self.zugaenge, self.sitzungen, self.ablage, self.sperre = Zugaenge(), Sitzungen(), Ablage(), Sperre()
+        self._uebernehmen()
         self._server: _Server | None = None
         self._faden: threading.Thread | None = None
         self._tls: ssl.SSLContext | None = None
@@ -721,17 +627,20 @@ class HeimnetzDienst:
     def e(self) -> dict:
         return einstellung(self.cfg)
 
-    def jan_schluessel(self) -> str:
-        try:
-            return self.sb.lesen(JAN_SCHLUESSEL) or ""
-        except Exception:  # noqa: BLE001
-            return ""
-
-    def jan_schluessel_setzen(self, wert: str) -> None:
-        if wert:
-            self.sb.speichern(JAN_SCHLUESSEL, wert)
-        else:
-            self.sb.loeschen(JAN_SCHLUESSEL)
+    def _uebernehmen(self) -> None:
+        """Einstellungen bis 0.1.34 übernehmen (einmal): alte Anmeldeart → „benutzer“ (Zugaenge.uebernehmen), Angaben zu Jan.ai weg
+        (samt API-Schlüssel im Schlüsselbund). Die geänderten Einstellungen schreibt die App beim nächsten Speichern."""
+        h = self.cfg.get("heimnetz")
+        alt = h.get("anmeldung") if isinstance(h, dict) else None
+        self.zugaenge.uebernehmen(alt)                 # nur wenn es noch Zugänge von früher gibt
+        if not isinstance(h, dict):
+            return
+        if alt in ALTE_ANMELDUNGEN:
+            h["anmeldung"] = "benutzer"
+        if any(k in h for k in ("quelle", "jan_url", "jan_modell")):
+            for k in ("quelle", "jan_url", "jan_modell"):
+                h.pop(k, None)
+            jan_schluessel_entfernen()
 
     def adressen(self) -> list[str]:
         """Adressen für Einstellungen: Bonjour-Name und IP(s), mit http/https je nach Einstellung."""
@@ -745,9 +654,7 @@ class HeimnetzDienst:
         return f"http://{ips[0] if ips else self.rechner}:{self.e['port']}/einrichten"
 
     def quelle_text(self) -> str:
-        e = self.e
-        if e["quelle"] == "jan":
-            return f"Jan.ai · {e['jan_modell'] or 'kein Modell gewählt'}"
+        """Name des Antwortmodells (das des Chats der App)."""
         try:
             eng = self.engine_holen() if self.engine_holen else None
             return eng.modell_name.replace(" (empfohlen)", "") if eng else "eigenes Modell"
@@ -802,7 +709,7 @@ class HeimnetzDienst:
     def stand(self) -> dict:
         """Für Einstellungen: {laeuft, geraete, fehler}."""
         e = self.e
-        return {"laeuft": self.laeuft(), "geraete": self.sitzungen.anzahl(e["anmeldung"]) if e["anmeldung"] != "ohne" else None,
+        return {"laeuft": self.laeuft(), "geraete": self.sitzungen.anzahl("benutzer") if e["anmeldung"] != "ohne" else None,
                 "fehler": self.fehler}
 
     # ---------- Anfragen ----------
@@ -858,13 +765,14 @@ class HeimnetzDienst:
 
     def _zugang(self, h) -> str | None:
         """Angemeldeter Zugang dieser Anfrage (Ordnername der Gespräche) oder None."""
-        art = self.e["anmeldung"]
-        if art == "ohne":
+        if self.e["anmeldung"] == "ohne":
             return "ohne"
-        return self.sitzungen.pruefen(self._cookie(h), art)
+        zugang = self.sitzungen.pruefen(self._cookie(h), "benutzer")
+        b = self.zugaenge.benutzer()
+        return zugang if zugang and b and b["id"] == zugang else None      # Benutzer neu festgelegt → alte Sitzung gilt nicht
 
     def _name(self, zugang: str) -> str:
-        return {"alle": "alle", "ohne": "Gast"}.get(zugang) or self.zugaenge.name(zugang) or "?"
+        return "Gast" if zugang == "ohne" else (self.zugaenge.name(zugang) or "?")
 
     def _body(self, h, grenze: int) -> bytes | None:
         """Rumpf lesen (mit Größenbegrenzung) — None, wenn schon eine Fehlerantwort geschickt wurde."""
@@ -934,6 +842,9 @@ class HeimnetzDienst:
             return self._fragen(h, zugang)
         if pfad == "/api/vorlesen":
             return self._vorlesen(h, zugang)
+        m = re.fullmatch(r"/api/gespraeche/([^/]+)/loeschen", pfad)
+        if m:
+            return self._loeschen(h, zugang, m.group(1))
         if pfad == "/api/hoeren":
             return self._hoeren(h)
         return self._json(h, 404, {"fehler": "Nicht gefunden."})
@@ -963,7 +874,7 @@ class HeimnetzDienst:
         zugang = self._zugang(h)
         self._json(h, 200, {"anmeldung": e["anmeldung"], "angemeldet": bool(zugang), "name": self._name(zugang) if zugang else "",
                             "rechner": self.rechner.removesuffix(".local"), "quelle": self.quelle_text(),
-                            "mikro": bool(self._tls is not None and h.sicher), "plaetze": self.plaetze})
+                            "mikro": bool(self._tls is not None and h.sicher), "plaetze": self.plaetze, "vorlesen": e["vorlesen"]})
 
     def _cookie_text(self, token: str, alter: int | None, sicher: bool) -> str:
         teile = [f"{COOKIE}={token}", "Path=/", "HttpOnly", "SameSite=Strict"]
@@ -977,29 +888,24 @@ class HeimnetzDienst:
         d = self._json_body(h)
         if d is None:
             return
-        art = self.e["anmeldung"]
-        if art == "ohne":
+        if self.e["anmeldung"] == "ohne":
             return self._json(h, 200, {"ok": True, "name": "Gast"})
-        name = str(d.get("zugang") or "")[:60] if art == "person" else "alle"
+        name = str(d.get("zugang") or d.get("benutzer") or "")[:60]
         kennwort = str(d.get("kennwort") or "")[:200]
         bleiben = bool(d.get("bleiben", True))
-        schluessel = (f"ip:{gegen}",)              # je Gerät — ein Gast im WLAN soll den Zugang „Chef“ nicht sperren können
+        schluessel = (f"ip:{gegen}",)              # je Gerät — ein Gast im WLAN soll den Benutzer nicht sperren können
         rest = self.sperre.rest(*schluessel)
         if rest:
             return self._json(h, 429, {"fehler": f"Zu viele Fehlversuche. Bitte in {max(1, rest // 60)} Minuten noch einmal."})
-        if art == "person":
-            zugang = self.zugaenge.pruefen(name, kennwort)
-        else:
-            zugang = "alle" if self.zugaenge.alle_pruefen(kennwort) else None
+        zugang = self.zugaenge.pruefen(name, kennwort)
         if not zugang:
             self.sperre.fehler(*schluessel)
             rest = self.sperre.rest(*schluessel)
-            return self._json(h, 401 if not rest else 429, {"fehler": "Zugang oder Kennwort falsch." if not rest else
+            return self._json(h, 401 if not rest else 429, {"fehler": "Benutzer oder Kennwort falsch." if not rest else
                                                             f"Zu viele Fehlversuche. Bitte in {max(1, rest // 60)} Minuten noch einmal."})
         self.sperre.gut(*schluessel)
-        if art == "person":
-            self.zugaenge.zuletzt_merken(zugang)
-        token = self.sitzungen.neu(zugang, art, bleiben, geraet=f"{gegen}|{h.headers.get('User-Agent', '')[:200]}")
+        self.zugaenge.zuletzt_merken(zugang)
+        token = self.sitzungen.neu(zugang, "benutzer", bleiben, geraet=f"{gegen}|{h.headers.get('User-Agent', '')[:200]}")
         self._json(h, 200, {"ok": True, "name": self._name(zugang)},
                    {"Set-Cookie": self._cookie_text(token, SITZUNG_LANG_S if bleiben else None, h.sicher)})
 
@@ -1068,7 +974,6 @@ class HeimnetzDienst:
         beginn = time.time()
         with self._zaehler_sperre:
             self._nr += 1; schluessel = f"heim:{self._nr}"
-        e = self.e
         modell = self.quelle_text()
         if self.protokoll:
             self.protokoll.begonnen(schluessel, f"Heimnetz · {self._name(zugang)}", "chat_mac", text[:80], modell)
@@ -1078,10 +983,7 @@ class HeimnetzDienst:
 
             def stueck(t: str) -> bool:
                 return senden({"art": "stueck", "t": t})
-            if e["quelle"] == "jan":
-                antwort, ein, aus = jan_chat(e["jan_url"], self.jan_schluessel(), e["jan_modell"], verlauf, stueck)
-            else:
-                antwort, ein, aus = self._eigenes_modell(verlauf, senden, stueck, schluessel)
+            antwort, ein, aus = self._eigenes_modell(verlauf, senden, stueck, schluessel)
         except Exception as ex:  # noqa: BLE001
             fehler = str(ex) or ex.__class__.__name__
         finally:
@@ -1132,13 +1034,24 @@ class HeimnetzDienst:
         nachrichten = (g or {}).get("nachrichten") or []
         if not isinstance(nr, int) or not 0 <= nr < len(nachrichten) or nachrichten[nr].get("role") != "assistant":
             return self._json(h, 404, {"fehler": "Antwort nicht gefunden."})
+        if not self.e["vorlesen"]:
+            return self._json(h, 403, {"fehler": VORLESEN_AUS})
         if not self.sprecher_holen:
             return self._json(h, 503, {"fehler": "Vorlesen ist auf diesem Mac nicht eingerichtet."})
+        from .umgebung import SprecherFehler
         try:
-            wav, _sek = self.sprecher_holen().sprechen(vorlese_text(nachrichten[nr]["content"]), "de")
+            wav, _sek = self.sprecher_holen().sprechen(vorlese_text(nachrichten[nr]["content"]), "de", zweck="vorlesen")
+        except SprecherFehler as ex:                    # Stimme ausgeschaltet / liegt nicht auf dem Mac: die Meldung, wie sie ist
+            return self._json(h, 503, {"fehler": str(ex)})
         except Exception as ex:  # noqa: BLE001
             return self._json(h, 503, {"fehler": f"Vorlesen ging nicht: {ex}"})
         self._text(h, 200, "audio/wav", wav)
+
+    def _loeschen(self, h, zugang: str, gid: str) -> None:
+        """Gespräch löschen (0.1.35) — nur ein eigenes; die Rückfrage stellt die Seite."""
+        if not GID.fullmatch(gid or "") or not self.ablage.loeschen(zugang, gid):
+            return self._json(h, 404, {"fehler": "Nicht gefunden."})
+        self._json(h, 200, {"ok": True})
 
     def _hoeren(self, h) -> None:
         if self._tls is None or not h.sicher:

@@ -1,5 +1,5 @@
 """Modelle auf diesem Mac (0.1.27, Peter 2026-12-02, Klick-Dummy https://claude.ai/artifact/7TKBuHUbg7i4PK97y6vAEA): EINE Liste
-von allem, was die App lädt — Antwort-Modelle (llama.cpp), Sprecher (Qwen3-TTS, Chatterbox) und das Hören (Whisper) — mit Größe,
+von allem, was die App lädt — Antwort-Modelle (llama.cpp), Vorlesen (Qwen3-TTS) und Mikrofon (Whisper) — mit Größe,
 Stand und den Wegen zum Laden und Entfernen. Regel (Peter): Auswahlfelder zeigen NUR, was hier „auf dem Mac“ ist; geladen wird
 nur über „Laden“ in Einstellungen → Modelle (im Hintergrund, KAI und Chat rechnen weiter)."""
 import os
@@ -23,13 +23,22 @@ def antwort_eintraege() -> list[dict]:
     return raus
 
 
+# Gruppen nach Zweck (0.1.35, Klick-Dummy „KAI KI“ Version 8, Einstellungen → Allgemein → „Modelle auf diesem Mac“)
+NICHT_MEHR = "Nicht mehr benutzt"
+ZWECK = {"qwen-klon": "spricht die Männerstimme",
+         "qwen-entwurf": "nur einmal nötig, um die Männerstimme zu erzeugen — danach entfernbar",
+         "whisper": "erkennt gesprochene Fragen",
+         "chatterbox": "wird nicht mehr benutzt — „Entfernen …“ löscht Modell und eigene Python-Umgebung; was Vorlesen, Mikrofon und "
+                       "Training gemeinsam brauchen, bleibt"}
+
+
 def eintraege() -> list[dict]:
-    """Alle Modelle in der Reihenfolge der Anzeige."""
+    """Alle Modelle in der Reihenfolge der Anzeige: Antworten · Vorlesen · Mikrofon · (Nicht mehr benutzt: Chatterbox)."""
     return antwort_eintraege() + [
-        {"id": "qwen-klon", "gruppe": "Sprechen", "name": "Qwen3-TTS (mit Stimmprobe)", "groesse": "ca. 4,5 GB", "gb": TTS_GB},
-        {"id": "qwen-entwurf", "gruppe": "Sprechen", "name": "Qwen3-TTS eingebaute Stimmen (Frau, Mann)", "groesse": "ca. 4,5 GB", "gb": TTS_GB},
-        {"id": "chatterbox", "gruppe": "Sprechen", "name": "Chatterbox", "groesse": "", "gb": 0},
-        {"id": "whisper", "gruppe": "Hören", "name": "Whisper (Spracherkennung, Mikrofon)", "groesse": "ca. 1,6 GB", "gb": 1.6},
+        {"id": "qwen-klon", "gruppe": "Vorlesen", "name": "Qwen3-TTS", "groesse": "ca. 4,5 GB", "gb": TTS_GB},
+        {"id": "qwen-entwurf", "gruppe": "Vorlesen", "name": "Qwen3-TTS Stimmentwurf", "groesse": "ca. 4,5 GB", "gb": TTS_GB},
+        {"id": "whisper", "gruppe": "Mikrofon", "name": "Whisper", "groesse": "ca. 1,6 GB", "gb": 1.6},
+        {"id": "chatterbox", "gruppe": NICHT_MEHR, "name": "Chatterbox", "groesse": "", "gb": 0, "nur_entfernen": True},
     ]
 
 
@@ -57,9 +66,8 @@ def _da(mid: str) -> bool:
         repo = q.MODELL_KLON if mid == "qwen-klon" else q.MODELL_ENTWURF
         return q.MARKE.exists() and _hf_da(q.QWEN / "hf", repo)
     if mid == "chatterbox":
-        from . import sprecher as c
-        hf = c.SPRECHER / "hf"
-        return c.MARKE.exists() and hf.exists() and any(hf.iterdir())
+        from . import umgebung
+        return umgebung.chatterbox_da()
     if mid == "whisper":
         from . import hoerer as h
         return h.MARKE.exists() and _hf_da(h.HOERER / "hf", h.MODELL)
@@ -149,14 +157,7 @@ def laden(mid: str, fortschritt=lambda text, prozent: None, halt: threading.Even
         from . import hoerer as h
         h.einrichten(melden)
         _snapshot(h.PYTHON, h.HOERER / "hf", h.MODELL, fortschritt, 1.6, halt, h.HOERER / "laden.log")
-    elif mid == "chatterbox":
-        from .sprecher import Sprecher                # lädt die Dateien, die Chatterbox selbst auswählt — einmal starten, dann aus
-        s = Sprecher()
-        try:
-            s.starten(lambda t: fortschritt(t, None))
-        finally:
-            s.stoppen()
-    else:
+    else:                                         # auch „chatterbox“: wird nicht mehr benutzt, nur noch entfernt (0.1.35)
         raise ValueError(f"Unbekanntes Modell: {mid}")
     geladen_merken(mid)
 
@@ -175,9 +176,9 @@ def entfernen(mid: str) -> int:
         from . import sprecher_qwen as q
         repo = q.MODELL_KLON if mid == "qwen-klon" else q.MODELL_ENTWURF
         return weg(q.QWEN / "hf" / "hub" / ("models--" + repo.replace("/", "--")))
-    if mid == "chatterbox":
-        from . import sprecher as c
-        return weg(c.SPRECHER / "hf")
+    if mid == "chatterbox":                       # ganz: Modell, eigene Umgebung, Marke, Protokoll, nur-eigene Pakete (umgebung.py)
+        from . import umgebung
+        return umgebung.chatterbox_entfernen()
     if mid == "whisper":
         from . import hoerer as h
         return weg(h.HOERER / "hf" / "hub" / ("models--" + h.MODELL.replace("/", "--")))

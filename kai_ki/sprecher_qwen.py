@@ -22,7 +22,7 @@ import time
 from pathlib import Path
 
 from .einstellungen import ORDNER
-from .sprecher import UV_ENV, SprecherFehler, antwort_lesen, ordner_bytes, saetze, uv_holen
+from .umgebung import UV_ENV, SprecherFehler, antwort_lesen, ordner_bytes, saetze, uv_holen
 from .sprechtext import sprechtext
 
 PAKET = "mlx-audio==0.6.6"                     # Qwen3-TTS seit mlx-audio 0.6; gepinnt (älter als zwei Wochen, geprüft)

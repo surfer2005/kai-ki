@@ -79,6 +79,26 @@ class Protokoll:
         with self._sperre:
             self.laufend.pop(schluessel, None)
 
+    def je_aufgabe(self, jetzt: datetime | None = None) -> dict:
+        """Für Einstellungen → KAI (0.1.35): je Auftragsart aus KAI (lesen, chat, hoeren, sprechen) {heute, fehler (heute), zuletzt (ISO)} —
+        Chat und Heimnetz auf diesem Mac zählen nicht mit (Art „chat_mac“)."""
+        tag = (jetzt or datetime.now()).date().isoformat()
+        raus = {a: {"heute": 0, "fehler": 0, "zuletzt": None} for a in ("lesen", "chat", "hoeren", "sprechen")}
+        with self._sperre:
+            eintraege = list(self.erledigt)
+        for e in eintraege:                          # neueste zuerst
+            r = raus.get(e.get("art"))
+            if r is None:
+                continue
+            z = str(e.get("zeit", ""))
+            if r["zuletzt"] is None:
+                r["zuletzt"] = z
+            if z.startswith(tag):
+                r["heute"] += 1
+                if not e.get("ok"):
+                    r["fehler"] += 1
+        return raus
+
     def heute(self, jetzt: datetime | None = None) -> dict:
         """Kennzahlen von heute: Aufträge, Tokens hinein/heraus, Rechenzeit (s)."""
         tag = (jetzt or datetime.now()).date().isoformat()
@@ -86,6 +106,22 @@ class Protokoll:
         return {"anzahl": len(h), "tokens_ein": sum(e.get("tokens_ein", 0) for e in h),
                 "tokens_aus": sum(e.get("tokens_aus", 0) for e in h), "sekunden": sum(e.get("dauer_s", 0) for e in h),
                 "ton_s": sum(e.get("ton_s", 0) or 0 for e in h)}
+
+
+def aufgabe_text(stand: dict, jetzt: datetime | None = None) -> str:
+    """„heute 151 · zuletzt 10:45“ bzw. „heute 0 · zuletzt 04.12. 11:05“, dazu „· 2 Fehler“ (Ortszeit)."""
+    teile = [f"heute {zahl(stand.get('heute') or 0)}"]
+    z = stand.get("zuletzt")
+    if z:
+        try:
+            d = datetime.fromisoformat(z)
+            h = (jetzt or datetime.now()).date()
+            teile.append(f"zuletzt {d:%H:%M}" if d.date() == h else f"zuletzt {d:%d.%m.} {d:%H:%M}")
+        except ValueError:
+            pass
+    if stand.get("fehler"):
+        teile.append(f"{stand['fehler']} {'Fehler' if stand['fehler'] != 1 else 'Fehler'}")
+    return " · ".join(teile)
 
 
 def live_text(live: dict | None) -> str:

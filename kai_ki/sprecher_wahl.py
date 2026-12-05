@@ -2,22 +2,27 @@
 für alles — Vorlesen im Chat der App, im Chat im Heimnetz und jeder Sprechauftrag aus KAI (auch die Erklärvideos). Keine Auswahl
 mehr; was ein Auftrag aus KAI an Sprecher/Stimme/Stimmprobe mitschickt, wird nicht benutzt und im Protokoll vermerkt.
 
-Laden (Einstellungen → Vorlesen → „Stimme beim Start laden“):
-- **an**: beim Start der App im Hintergrund laden, bleibt im Arbeitsspeicher — Vorlesen kommt sofort;
-- **aus**: erst beim ersten Vorlesen laden und nach 15 Minuten ohne Vorlesen wieder freigeben (Dienst beenden).
-Vorgabe nach Arbeitsspeicher: ab 24 GB an, darunter aus (umstellbar, gemerkt in `vorlesen_vorladen`).
+Ab 0.1.35 (Klick-Dummy Version 8, Einstellungen → Allgemein → „Stimme geladen halten“, gemerkt in `vorlesen_vorladen`):
+- **an**: sofort (und bei jedem Start der App) im Hintergrund laden, bleibt im Arbeitsspeicher — Vorlesen kommt sofort;
+- **aus** (Vorgabe auf einem neuen Mac — die Vorgabe nach Arbeitsspeicher ist entfallen): Speicher sofort frei (spricht sie gerade,
+  gleich danach). **Vorlesen von Antworten** (Zweck „vorlesen“: Chat, Heimnetz, KI-Chat in KAI) geht dann NICHT — sofort eine Meldung
+  statt einer Wartezeit (Variante B, Peter: „sonst haben wir wieder Wartezeiten … dann funktioniert das System nicht“).
+- **Vertonen** (Zweck „vertonen“: Hörprobe und Erklärvideos aus KAI) läuft IMMER: die Stimme wird bei Bedarf geladen (dort wartet nur
+  das Werkzeug im Hintergrund) und — ist der Schalter aus — 15 Minuten nach dem letzten Vertonungsauftrag wieder frei.
 
 Es gibt EIN Exemplar für die ganze App (app.py `sprecher_holen`); alle Wege (Chat, Heimnetz, KAI-Aufträge) laufen über dessen Sperre
-(QwenSprecher.lock) — nacheinander, nie zwei Dienste. Chatterbox (sprecher.py) wird nicht mehr benutzt."""
+(QwenSprecher.lock) — nacheinander, nie zwei Dienste. Chatterbox wird nicht mehr benutzt (umgebung.py entfernt ihn)."""
 import threading
 import time
 
-from .sprecher import SprecherFehler
+from .umgebung import SprecherFehler
 
 FEST = {"sprecher": "qwen3", "eingebaut": "maennlich"}
 STIMME_NAME = "Männerstimme · Qwen3-TTS"
-FREIGABE_S = 15 * 60                     # aus: nach so langer Zeit ohne Vorlesen wird der Sprecher beendet
-VORLADEN_AB_GB = 24                      # Vorgabe „beim Start laden“ ab so viel Arbeitsspeicher
+FREIGABE_S = 15 * 60                     # aus: so lange nach dem letzten Vertonungsauftrag wird der Sprecher beendet
+ZWECKE = ("vorlesen", "vertonen")
+AUS_TEXT = "Die Stimme ist ausgeschaltet (Einstellungen → Allgemein)."
+AUS_TEXT_KAI = "Die Stimme ist auf dem KI-Gerät ausgeschaltet."
 
 # Rückwärts: ältere Prüfungen/Einstellungen kennen diese Namen noch (Einstellungen „sprecher_modell“/„sprecher_stimme“ wirken nicht mehr)
 SPRECHER_MODELLE = {"qwen3": ("Qwen3-TTS", "feste Männerstimme")}
@@ -26,15 +31,20 @@ STIMMEN = {"maennlich": "Männerstimme"}
 VORGABE_STIMME = "maennlich"
 
 
-def vorladen_vorgabe(ram_gb: int | None) -> bool:
-    """„Stimme beim Start laden“, solange nichts gewählt ist: ab 24 GB an (Mac mini), darunter aus (MacBook Air 16 GB)."""
-    return bool(ram_gb) and ram_gb >= VORLADEN_AB_GB
+def zweck_von(wert) -> str:
+    """Zweck eines Sprechauftrags: 'vorlesen' (Antwort vorlesen) oder 'vertonen' (Hörprobe, Erklärvideos) — fehlt er, 'vertonen'."""
+    return wert if wert in ZWECKE else "vertonen"
 
 
-def vorladen_an(cfg: dict, ram_gb: int | None) -> bool:
-    """Gewählt (gemerkt) vor der Vorgabe nach Arbeitsspeicher."""
+def vorladen_vorgabe(_ram_gb: int | None = None) -> bool:
+    """„Stimme geladen halten“, solange nichts gewählt ist: aus — auch auf dem Mac mini wird sie ausdrücklich eingeschaltet (0.1.35)."""
+    return False
+
+
+def vorladen_an(cfg: dict, _ram_gb: int | None = None) -> bool:
+    """„Stimme geladen halten“: gewählt (gemerkt) — sonst aus."""
     v = cfg.get("vorlesen_vorladen")
-    return bool(v) if isinstance(v, bool) else vorladen_vorgabe(ram_gb)
+    return bool(v) if isinstance(v, bool) else vorladen_vorgabe()
 
 
 def abweichung(modell=None, eingebaut=None, stimme: dict | None = None) -> str:
@@ -78,7 +88,7 @@ def fehlt_text(weg: list[str]) -> str:
 
 class SprecherWahl:
     """Die feste Stimme der App (Name bleibt aus Rückwärtsgründen). Gleiche Schnittstelle wie bisher: `sprechen(text, sprache, …)`,
-    `stoppen()`. Dazu `vorladen()`, `frei_geben_wenn_ruhig()` und `zustand()` für Einstellungen → Vorlesen."""
+    `stoppen()`. Dazu `vorladen()`, `frei_geben_wenn_ruhig()` und `zustand()` für Einstellungen → Allgemein → „Stimme zum Vorlesen“."""
 
     def __init__(self, cfg: dict, hoerer_holen=None, ram_gb: int | None = None, uhr=time.monotonic, melden=lambda t: None):
         self.cfg = cfg
@@ -92,6 +102,7 @@ class SprecherWahl:
         self._laedt = False
         self._fehler = ""
         self._zuletzt = self.uhr()
+        self._zuletzt_vertonen = float("-inf")   # letzter Vertonungsauftrag (aus: 15 Minuten danach frei)
 
     # ---------- Einstellung ----------
     @property
@@ -109,7 +120,7 @@ class SprecherWahl:
         return self._qwen is not None and self._qwen.bereit()
 
     def zustand(self) -> str:
-        """'geladen' | 'laedt' | 'aus' | 'fehlt' (Modell nicht auf dem Mac) — für die Plakette in Einstellungen → Vorlesen."""
+        """'geladen' | 'laedt' | 'aus' | 'fehlt' (Modell nicht auf dem Mac) — für die Plakette unter Einstellungen → Allgemein."""
         if self._laedt:
             return "laedt"
         if self.bereit():
@@ -126,9 +137,13 @@ class SprecherWahl:
 
     # ---------- Sprechen ----------
     def sprechen(self, text: str, sprache: str = "de", lebhaft=None, tempo=None, stimme: dict | None = None,
-                 fortschritt=lambda t: None, modell=None, eingebaut=None) -> tuple[bytes, float]:
-        """Text → WAV mit der festen Stimme. lebhaft/tempo (Chatterbox) sowie modell/eingebaut/stimme (Vorgaben aus KAI) werden nicht
-        benutzt; eine Abweichung steht im Protokoll des Sprechers (sprecher-qwen.log) — der Arbeiter meldet sie zusätzlich der Aktivität."""
+                 fortschritt=lambda t: None, modell=None, eingebaut=None, zweck: str = "vertonen") -> tuple[bytes, float]:
+        """Text → WAV mit der festen Stimme. `zweck` = 'vorlesen' (Antwort vorlesen: nur mit „Stimme geladen halten“ an — sonst sofort
+        SprecherFehler(AUS_TEXT), es wird nichts geladen) oder 'vertonen' (läuft immer, lädt bei Bedarf). lebhaft/tempo (Chatterbox)
+        sowie modell/eingebaut/stimme (Vorgaben aus KAI) werden nicht benutzt; eine Abweichung steht im Protokoll des Sprechers."""
+        zweck = zweck_von(zweck)
+        if zweck == "vorlesen" and not self.vorladen_an:
+            raise SprecherFehler(AUS_TEXT)
         hinweis = abweichung(modell, eingebaut, stimme)
         if hinweis:
             self._log(hinweis)
@@ -152,9 +167,12 @@ class SprecherWahl:
         finally:
             with self._sperre:
                 self._aktiv -= 1; self._laedt = False; self._zuletzt = self.uhr()
+                if zweck == "vertonen":
+                    self._zuletzt_vertonen = self._zuletzt
+            self._frei_wenn_aus()                 # inzwischen ausgeschaltet (z. B. während eine Antwort vorgelesen wurde) → gleich frei
 
     def vorladen(self, fortschritt=lambda t: None) -> bool:
-        """Im Hintergrund laden (Start der App mit „Stimme beim Start laden“ = an): Dienst starten und die Männerstimme einmal
+        """Im Hintergrund laden („Stimme geladen halten“ = an: beim Einschalten und bei jedem Start der App): Dienst starten und die Männerstimme einmal
         erzeugen, damit das erste Vorlesen sofort kommt. Fehlt ein Modell, wird nichts geladen (→ False)."""
         if fehlt():
             return False
@@ -169,7 +187,7 @@ class SprecherWahl:
                 q.eingebaute_stimme(FEST["eingebaut"], "de", fortschritt)
             self._fehler = ""
             return True
-        except Exception as e:  # noqa: BLE001 — Anzeige in Einstellungen → Vorlesen
+        except Exception as e:  # noqa: BLE001 — Anzeige unter Einstellungen → Allgemein
             self._fehler = str(e); self.melden(f"Stimme ließ sich nicht laden: {e}")
             return False
         finally:
@@ -182,21 +200,43 @@ class SprecherWahl:
         return t
 
     def frei_geben_wenn_ruhig(self) -> bool:
-        """„Stimme beim Start laden“ aus: nach 15 Minuten ohne Vorlesen den Sprecher beenden (Arbeitsspeicher frei). Nie während
-        gesprochen oder geladen wird. → True, wenn freigegeben."""
+        """„Stimme geladen halten“ aus: 15 Minuten nach dem letzten Sprechen (also dem letzten Vertonungsauftrag — Vorlesen geht dann ja
+        nicht) den Sprecher beenden (Arbeitsspeicher frei). Nie während gesprochen oder geladen wird. → True, wenn freigegeben."""
         if self.vorladen_an or not self.bereit():
             return False
         with self._sperre:
             if self._aktiv or self._laedt or self.uhr() - self._zuletzt < FREIGABE_S:
                 return False
+        if not self._stoppen_wenn_frei():
+            return False
+        self.melden("Stimme nach 15 Minuten ohne Vertonungsauftrag freigegeben (Arbeitsspeicher frei).")
+        return True
+
+    def ausschalten(self) -> bool:
+        """Schalter „Stimme geladen halten“ auf aus: Speicher sofort frei — es sei denn, sie spricht gerade (dann gleich danach) oder
+        es lief in den letzten 15 Minuten eine Vertonung (die geht weiter; frei 15 Minuten nach dem letzten Auftrag). → True = frei."""
+        return self._frei_wenn_aus(melden=True)
+
+    def _frei_wenn_aus(self, melden: bool = False) -> bool:
+        if self.vorladen_an or not self.bereit():
+            return False
+        with self._sperre:
+            if self._aktiv or self._laedt or self.uhr() - self._zuletzt_vertonen < FREIGABE_S:
+                return False
+        if not self._stoppen_wenn_frei():
+            return False
+        if melden:
+            self.melden("Stimme ausgeschaltet — Arbeitsspeicher frei.")
+        return True
+
+    def _stoppen_wenn_frei(self) -> bool:
         q = self._qwen
-        if not q.lock.acquire(blocking=False):        # spricht gerade (anderer Weg) → später
+        if q is None or not q.lock.acquire(blocking=False):        # spricht gerade (anderer Weg) → später
             return False
         try:
             q.stoppen()
         finally:
             q.lock.release()
-        self.melden("Stimme nach 15 Minuten ohne Vorlesen freigegeben (Arbeitsspeicher frei) — lädt beim nächsten Vorlesen neu.")
         return True
 
     def fehler(self) -> str:
@@ -221,4 +261,5 @@ class SprecherWahl:
             pass
 
 
-__all__ = ["SprecherWahl", "SprecherFehler", "STIMME_NAME", "FEST", "abweichung", "fehlt", "braucht", "vorladen_an", "vorladen_vorgabe"]
+__all__ = ["SprecherWahl", "SprecherFehler", "STIMME_NAME", "FEST", "AUS_TEXT", "AUS_TEXT_KAI", "abweichung", "fehlt", "braucht", "vorladen_an",
+           "vorladen_vorgabe", "zweck_von"]

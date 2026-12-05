@@ -24,12 +24,15 @@ def fenster(tmp_path, monkeypatch):
     from kai_ki.app import Fenster
     f = Fenster(); f.show(); app.processEvents()
     f.reiter.setCurrentIndex(f.einstellungen_index); app.processEvents()      # Koppeln, Modell und Start stehen in den Einstellungen
+    f.einst_reiter.setCurrentIndex(f.einst_index["kai"]); app.processEvents()  # … unter „KAI“ (0.1.35)
     yield f, app
     f.tray.hide(); f.hide(); f.deleteLater(); app.processEvents()
 
 
 def _nicht_gestaucht(f):
-    for name in ("adresse", "code", "koppeln_knopf", "entfernen_knopf", "modell", "start_knopf"):
+    # 0.1.35: Einstellungen → Reiter „KAI“ (Verbindungen, Antwortmodell, Aufgaben mit „Alles anhalten/starten“)
+    assert f.einst_reiter.currentIndex() == f.einst_index["kai"]
+    for name in ("adresse", "code", "koppeln_knopf", "entfernen_knopf", "modell", "speichern_knopf", "alles_knopf"):
         w = getattr(f, name)
         assert w.height() >= w.minimumSizeHint().height(), f"{name} gestaucht: {w.height()} < {w.minimumSizeHint().height()}"
 

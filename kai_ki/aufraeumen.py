@@ -945,7 +945,7 @@ class Vorschlagslauf:
                      "grund": f"KI: {str(ex)[:150]}"}
                 alle.append(e); self.eintrag(e)
                 if folge >= 3:
-                    fehler = "Die KI antwortet nicht mehr (dreimal hintereinander). Läuft das Modell noch? Einstellungen → KAI-Dienst prüfen."
+                    fehler = "Die KI antwortet nicht mehr (dreimal hintereinander). Läuft das Modell noch? Einstellungen → KAI prüfen."
                     break
                 continue
             e = eintrag_aus_antwort(d, antwort)

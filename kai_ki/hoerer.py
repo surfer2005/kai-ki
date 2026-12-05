@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 from .einstellungen import ORDNER
-from .sprecher import UV_ENV, antwort_lesen, ordner_bytes, uv_holen
+from .umgebung import UV_ENV, antwort_lesen, ordner_bytes, uv_holen
 
 PAKET = "mlx-whisper==0.4.3"
 MODELL = "mlx-community/whisper-large-v3-turbo"

@@ -74,9 +74,12 @@ class Kai:
         self.token = r["token"]
         return r
 
-    def hallo(self, modell: str, zustand: str | None = None, fortschritt: str | None = None, prozent: int | None = None) -> dict:
-        """Lebenszeichen; zustand laedt|bereit|fehler + Fortschritt erscheinen in KAI in der Gerätezeile."""
-        info = {**geraete_info(), "zustand": zustand, "fortschritt": fortschritt, "prozent": prozent}
+    def hallo(self, modell: str, zustand: str | None = None, fortschritt: str | None = None, prozent: int | None = None,
+              zusatz: dict | None = None) -> dict:
+        """Lebenszeichen; zustand laedt|bereit|ruht|aus|fehler + Fortschritt erscheinen in KAI in der Gerätezeile. `zusatz` (0.1.35):
+        {aufgaben: {lesen, chat, hoeren, sprechen}, stimme_an} — welche Aufgaben dieser Mac für KAI übernimmt (Einstellungen → KAI)
+        und ob „Stimme geladen halten“ an ist. KAI sagt damit sofort, wenn gerade kein KI-Gerät eine Aufgabe übernimmt."""
+        info = {**geraete_info(), "zustand": zustand, "fortschritt": fortschritt, "prozent": prozent, **(zusatz or {})}
         r = self._post("hallo", {"version": __version__, "modell": modell, "info": info})
         if isinstance(r.get("offen"), int):
             self.offen = r["offen"]

@@ -81,8 +81,9 @@ class SprecherAttrappe:
     def __init__(self):
         self.aufrufe = []; self.halt = None
 
-    def sprechen(self, text, sprache="de", lebhaft=None, tempo=None, stimme=None, fortschritt=lambda t: None, modell=None, eingebaut=None):
-        self.aufrufe.append({"text": text, "stimme": stimme, "modell": modell, "eingebaut": eingebaut})
+    def sprechen(self, text, sprache="de", lebhaft=None, tempo=None, stimme=None, fortschritt=lambda t: None, modell=None, eingebaut=None,
+                 zweck="vertonen"):
+        self.aufrufe.append({"text": text, "stimme": stimme, "modell": modell, "eingebaut": eingebaut, "zweck": zweck})
         if self.halt is not None:                             # „spricht gerade“, bis die Prüfung es freigibt
             self.halt.wait(5)
         raise RuntimeError("nur Prüfung")                     # kein afplay im Test
@@ -144,9 +145,13 @@ def test_chatfenster_verlauf_und_vorlesen(ordner, monkeypatch):
         assert "Etwa sieben Minuten." in c.anzeige.toPlainText()
         from PySide6.QtCore import QUrl
         import threading
+        # 0.1.35: „Stimme geladen halten“ aus (Vorgabe) → sofort die Meldung, der Sprecher wird nicht gefragt
+        c.verweis_geklickt(QUrl("vorlesen:1")); app.processEvents()
+        assert c.hinweis.text() == "Die Stimme ist ausgeschaltet (Einstellungen → Allgemein)." and not sp.aufrufe and c.spricht is None
+        cfg["vorlesen_vorladen"] = True
         sp.halt = threading.Event()
         c.verweis_geklickt(QUrl("vorlesen:1")); assert warten(app, lambda: sp.aufrufe)
-        assert sp.aufrufe[-1] == {"text": "Etwa sieben Minuten.", "stimme": None, "modell": None, "eingebaut": None}
+        assert sp.aufrufe[-1] == {"text": "Etwa sieben Minuten.", "stimme": None, "modell": None, "eingebaut": None, "zweck": "vorlesen"}
         assert c.spricht == 1 and "wird gesprochen …" in c.anzeige.toPlainText()          # nur diese Antwort
         assert c.anzeige.toPlainText().count("Vorlesen") == 1
         c.verweis_geklickt(QUrl("vorlesen:1"))                                            # noch einmal = anhalten
@@ -158,6 +163,13 @@ def test_chatfenster_verlauf_und_vorlesen(ordner, monkeypatch):
         assert c.spricht is None and len(sp.aufrufe) == 2
         c.verweis_geklickt(QUrl("vorlesen:0")); app.processEvents()                       # eine Frage wird nicht vorgelesen
         assert len(sp.aufrufe) == 2
+        # Einstellungen → Chat → Vorlesen aus: kein „Vorlesen“ unter den Antworten, Klick wirkt nicht; Mikrofon aus: kein Knopf
+        cfg["chat_vorlesen"] = False; cfg["chat_mikro"] = False; c.einstellungen_neu(); app.processEvents()
+        assert "Vorlesen" not in c.anzeige.toPlainText() and c.mikro.isHidden()
+        c.verweis_geklickt(QUrl("vorlesen:1")); app.processEvents()
+        assert len(sp.aufrufe) == 2
+        cfg["chat_vorlesen"] = True; cfg["chat_mikro"] = True; c.einstellungen_neu(); app.processEvents()
+        assert c.anzeige.toPlainText().count("Vorlesen") == 2 and not c.mikro.isHidden()
         # mit gekoppelter KAI: Knopf sichtbar, öffnet den KI-Chat
         cfg["verbindungen"] = [{"kai_url": "https://kai-bsb.de/test/", "token": "t", "name": "Mac"}]
         c.symbole_auffrischen(); assert c.kai_knopf.isVisibleTo(c)

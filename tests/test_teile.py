@@ -79,7 +79,7 @@ def test_fremdes_rechenprogramm_nur_llama():
 
 
 def test_saetze_fuer_den_sprecher():
-    from kai_ki.sprecher import saetze
+    from kai_ki.umgebung import saetze
     assert saetze("Das ist KAI. Ein System für die ganze Flotte.") == ["Das ist KAI. Ein System für die ganze Flotte."]
     lang = "Bordbuch und Meldungen an Bord, " * 15 + "fertig."
     teile = saetze(lang)
@@ -89,15 +89,21 @@ def test_saetze_fuer_den_sprecher():
 
 def test_antwort_lesen_ueberspringt_fremde_zeilen():
     import io
-    from kai_ki.sprecher import antwort_lesen
+    from kai_ki.umgebung import antwort_lesen
     strom = io.StringIO('loaded PerthNet\n{"bereit": true}\n')
     assert antwort_lesen(strom) == {"bereit": True}
     assert antwort_lesen(strom) is None
 
 
-def test_dienst_ist_gueltiges_python():
-    from kai_ki.sprecher import DIENST
-    compile(DIENST, "dienst.py", "exec")
+def test_chatterbox_ist_aus_der_app(monkeypatch):
+    """0.1.35: Chatterbox wird nicht mehr benutzt — kein Modul, kein Dienst-Skript, kein Laden; nur noch Erkennen und Entfernen."""
+    import importlib.util
+    import pytest
+    from kai_ki import modelle
+    assert importlib.util.find_spec("kai_ki.sprecher") is None
+    monkeypatch.setattr(modelle, "auf_dem_mac", lambda mid: False)
+    with pytest.raises(ValueError):
+        modelle.laden("chatterbox")
 
 
 def test_angefangener_download_zaehlt_als_geladen(tmp_path):

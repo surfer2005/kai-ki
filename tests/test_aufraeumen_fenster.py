@@ -165,7 +165,7 @@ def test_ohne_modell_passiert_nichts(tmp_path, app, antworten):
         f.vorschlag_starten()
         assert f.lauf is None and f.eintraege == [] and "Modell läuft nicht" in f.stand_text.text()
         assert not f.start_knopf.isEnabled() and f.o_grund.text() == MODELL_AUS                       # Grund steht neben dem Knopf
-        assert "Gerät“" not in f.stand_text.text() and "KAI-Dienst" in f.stand_text.text()
+        assert "Gerät“" not in f.stand_text.text() and "Einstellungen → KAI" in f.stand_text.text()
     assert ki.fragen == [] and (tmp_path / "D" / "a.txt").read_text() == "a"
 
 

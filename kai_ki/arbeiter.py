@@ -1,7 +1,13 @@
 """Der Arbeitsablauf: bei KAI melden, Auftrag holen, Seite vorbereiten, Modell fragen, Ergebnis zurück.
 Vier Auftragsarten: „lesen“ (Seite → JSON, Bildmodell), „chat“ (Gespräch aus KAI, Antwort wird beim Schreiben
 zurückgemeldet), „hoeren“ (Mikrofon → Text) und „sprechen“ (Text → Tonspur). Gesprochen wird ab 0.1.34 immer mit der festen Stimme
-(Männerstimme · Qwen3-TTS, sprecher_wahl.py) — Sprecher/Stimme/Stimmprobe aus dem Auftrag werden nicht benutzt, das steht in der Aktivität."""
+(Männerstimme · Qwen3-TTS, sprecher_wahl.py) — Sprecher/Stimme/Stimmprobe aus dem Auftrag werden nicht benutzt, das steht in der Aktivität.
+
+Ab 0.1.35 (Klick-Dummy „KAI KI“ Version 8, Einstellungen → KAI → „Was dieser Mac für KAI macht“): je Aufgabe ein Schalter (gilt für
+alle Verbindungen gemeinsam). Abgeholt werden nur die eingeschalteten Arten; sind alle aus, holt der Ablauf nichts mehr, meldet sich aber
+weiter bei KAI (`hallo` mit `aufgaben` und `stimme_an`, damit KAI sagen kann, dass gerade kein KI-Gerät eine Aufgabe übernimmt).
+Sprechaufträge tragen `zweck`: 'vorlesen' (KI-Chat) geht nur mit „Stimme geladen halten“ an — sonst sofort zurück „Die Stimme ist auf dem
+KI-Gerät ausgeschaltet.“; 'vertonen' (Hörprobe, Erklärvideos; fehlt der Zweck, gilt er) läuft immer."""
 import base64
 import threading
 import time
@@ -10,8 +16,18 @@ from .einstellungen import MODELLE
 from .engine import Engine, antwort_ergaenzen, chat_nachrichten
 from .kai import Kai, KaiFehler
 from .seite import texterkennung, zu_png
-from .sprecher_wahl import SprecherWahl, abweichung
+from .sprecher_wahl import AUS_TEXT_KAI, SprecherWahl, abweichung, zweck_von
 from .hoerer import Hoerer
+
+
+ARTEN = ("lesen", "sprechen", "chat", "hoeren")          # Reihenfolge wie in KAI (Auftragsarten)
+ALLE_AN = {"aufgaben": {"lesen": True, "chat": True, "hoeren": True, "sprechen": True}, "stimme_an": True}
+
+
+def arten_an(einstellung: dict) -> tuple:
+    """Eingeschaltete Auftragsarten (Einstellungen → KAI) in der Reihenfolge von KAI."""
+    a = (einstellung or {}).get("aufgaben") or {}
+    return tuple(x for x in ARTEN if a.get(x, True))
 
 
 def aufgabe_mit_texterkennung(aufgabe: str, ocr_text: str) -> str:
@@ -24,9 +40,12 @@ class Arbeiter(threading.Thread):
     """Läuft im Hintergrund, solange die App offen ist. `melden(text)` und `erledigt(eintrag)` gehen an die Oberfläche."""
 
     def __init__(self, kai: Kai, engine: Engine, melden=print, erledigt=lambda e: None, status=lambda s: None, sprecher=None, hoerer=None,
-                 quelle: str = "", begonnen=lambda e: None, zaehlen=lambda schluessel, live: None):
+                 quelle: str = "", begonnen=lambda e: None, zaehlen=lambda schluessel, live: None, einstellung=None):
         super().__init__(daemon=True)
         self.kai, self.engine = kai, engine
+        # () → {aufgaben: {lesen, chat, hoeren, sprechen}, stimme_an} — die Schalter der App, jedes Mal frisch gelesen (0.1.35)
+        self.einstellung = einstellung or (lambda: ALLE_AN)
+        self._zustand_kai = "bereit"          # zuletzt an KAI gemeldeter Zustand (für hallo_jetzt nach dem Umschalten)
         self.halt = threading.Event()
         # Nach „Anhalten“/Modellwechsel läuft dieser Ablauf noch kurz weiter — seine Meldungen dürfen die Oberfläche des
         # neuen Ablaufs nicht mehr verändern (ein später „Fehler“ setzte sonst die Knöpfe zurück, obwohl alles lief)
@@ -42,11 +61,17 @@ class Arbeiter(threading.Thread):
         self.hoerer = hoerer or Hoerer()
 
     def melden_kai(self, zustand: str, fortschritt: str | None = None, prozent: int | None = None) -> None:
-        """Zustand an KAI (Gerätezeile); ohne Verbindung still weiter — das Laden hängt nicht an KAI."""
+        """Zustand an KAI (Gerätezeile) samt den Schaltern der App; ohne Verbindung still weiter — das Laden hängt nicht an KAI."""
+        self._zustand_kai = zustand
         try:
-            self.kai.hallo(MODELLE[self.engine.modell_key]["name"], zustand, fortschritt, prozent)
+            self.kai.hallo(MODELLE[self.engine.modell_key]["name"], zustand, fortschritt, prozent, zusatz=self.einstellung())
         except Exception:  # noqa: BLE001
             pass
+
+    def hallo_jetzt(self) -> None:
+        """Nach dem Umschalten eines Schalters sofort an KAI melden (nicht erst nach 30 s) — aus der Oberfläche im Hintergrund gerufen."""
+        if not self.halt.is_set():
+            self.melden_kai(self._zustand_kai)
 
     def run(self) -> None:
         letzt = [0.0]
@@ -66,13 +91,20 @@ class Arbeiter(threading.Thread):
         # Lesen, Sprechen und Hören bleiben hier im Hauptablauf, nacheinander (Sprecher und Hörer gibt es nur einmal).
         for i in range(max(0, getattr(self.engine, "plaetze", 1) - 1)):
             threading.Thread(target=self._chat_helfer, name=f"chat-{i + 1}", daemon=True).start()
-        letztes_hallo = 0.0
+        letztes_hallo, war = 0.0, None
         while not self.halt.is_set():
             try:
-                if time.time() - letztes_hallo > 30:      # liefert auch, wie viele Aufträge in KAI warten (Aktivität)
-                    self.kai.hallo(MODELLE[self.engine.modell_key]["name"], "bereit"); letztes_hallo = time.time()
-                self.status("bereit")
-                a = self.kai.auftrag()
+                arten = arten_an(self.einstellung())
+                zustand = "bereit" if arten else "ruht"       # alle Aufgaben aus: nichts abholen, aber weiter melden
+                if time.time() - letztes_hallo > 30 or zustand != war:   # liefert auch, wie viele Aufträge in KAI warten (Aktivität)
+                    self._zustand_kai = zustand
+                    self.kai.hallo(MODELLE[self.engine.modell_key]["name"], zustand, zusatz=self.einstellung())
+                    letztes_hallo, war = time.time(), zustand
+                self.status(zustand)
+                if not arten:
+                    self.halt.wait(2)
+                    continue
+                a = self.kai.auftrag(arten=arten)
                 if a:
                     {"sprechen": self.sprechen, "chat": self.chatten, "hoeren": self.hoeren}.get(a.get("art"), self.bearbeiten)(a)
             except KaiFehler as e:
@@ -86,6 +118,9 @@ class Arbeiter(threading.Thread):
         kai = Kai(self.kai.adresse, self.kai.token)
         while not self.halt.is_set():
             try:
+                if "chat" not in arten_an(self.einstellung()):        # „KI-Chat beantworten“ aus → Helfer ruht
+                    self.halt.wait(2)
+                    continue
                 a = kai.auftrag(arten=("chat",))
                 if a and a.get("art") == "chat" and not self.halt.is_set():
                     self.chatten(a, kai)
@@ -95,10 +130,16 @@ class Arbeiter(threading.Thread):
                 self.melden(f"Unerwarteter Fehler (Chat): {e}"); self.halt.wait(15)
 
     def sprechen(self, a: dict) -> None:
-        """Text → Tonspur. Beim ersten Mal wird der Sprecher eingerichtet (einige Minuten) — der Stand geht an KAI."""
-        self.status("spricht")
+        """Text → Tonspur. Zweck 'vorlesen' (KI-Chat) nur mit „Stimme geladen halten“ an — sonst sofort die Meldung an KAI, nichts wird
+        geladen; 'vertonen' (Hörprobe, Erklärvideos) läuft immer und lädt die Stimme bei Bedarf (der Stand geht an KAI)."""
+        zweck = zweck_von(a.get("zweck"))
         self.begonnen({"id": a["id"], "art": "sprechen", "text": (a.get("text") or "")[:80]})
         beginn, letzt = time.time(), [0.0]
+        if zweck == "vorlesen" and not self.einstellung().get("stimme_an", True):
+            self.kai.ergebnis(a["id"], fehler=AUS_TEXT_KAI, dauer_ms=0)
+            self.erledigt({"id": a["id"], "dauer_s": 0, "ok": False, "fehler": AUS_TEXT_KAI, "art": "sprechen"})
+            return
+        self.status("spricht")
 
         def fortschritt(text: str) -> None:
             self.status(text)
@@ -111,7 +152,8 @@ class Arbeiter(threading.Thread):
             if hinweis:
                 self.melden(f"Sprechauftrag {a['id']}: {hinweis}")
             wav, sekunden = self.sprecher.sprechen(a.get("text") or "", a.get("sprache") or "de", a.get("lebhaft"), a.get("tempo"),
-                                                   a.get("stimme"), fortschritt=fortschritt, modell=a.get("sprecher"), eingebaut=a.get("stimme_art"))
+                                                   a.get("stimme"), fortschritt=fortschritt, modell=a.get("sprecher"), eingebaut=a.get("stimme_art"),
+                                                   zweck=zweck)
             dauer = int((time.time() - beginn) * 1000)
             self.kai.ergebnis(a["id"], text=f"{sekunden:.1f} s Ton", dauer_ms=dauer, ton=base64.b64encode(wav).decode("ascii"))
             self.erledigt({"id": a["id"], "dauer_s": dauer / 1000, "ok": True, "tokens": 0, "art": "sprechen", "ton_s": sekunden})

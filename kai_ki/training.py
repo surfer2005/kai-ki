@@ -90,7 +90,7 @@ def _entpacken_ohne_obersten(daten: bytes, ziel: Path) -> None:
 def einrichten(melden=print) -> None:
     """Werkzeuge für das Training anlegen (einmalig, einige Minuten, ca. 2 GB): Python + mlx-lm, Umwandler aus llama.cpp."""
     from .engine import PROGRAMM, RUECKFALL, programm_laden
-    from .sprecher import UV_ENV, uv_holen
+    from .umgebung import UV_ENV, uv_holen
     TRAINING.mkdir(parents=True, exist_ok=True)
     uv = uv_holen(melden)
     env = {**os.environ, **UV_ENV}

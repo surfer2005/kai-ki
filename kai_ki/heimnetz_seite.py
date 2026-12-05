@@ -1,7 +1,8 @@
 """Die Chat-Seite im Browser (Chat im Heimnetz, ab 0.1.34) — nach dem Klick-Dummy, Ansichten „Im Browser: Anmelden“ und „Im Browser:
-Chat“: Anmeldung (Zugang + Kennwort bzw. nur Kennwort, „angemeldet bleiben 30 Tage“), links die Gespräche mit „+ Gespräch“ und
-„Abmelden“, rechts das Gespräch (Frage als Sprechblase, Antwort beim Schreiben, darunter „Vorlesen“ und die Dauer), unten das
-Eingabefeld. Mit HTTPS zusätzlich der Mikrofon-Knopf (erkannt auf dem Mac). Am Handy klappt die Gesprächsliste ein.
+Chat“: Anmeldung (Benutzer + Kennwort, „angemeldet bleiben 30 Tage“), links die Gespräche mit „+ Gespräch“ und „Abmelden“, rechts
+das Gespräch (Frage als Sprechblase, Antwort beim Schreiben, darunter „Vorlesen“ — nur wenn in der App eingeschaltet — und die Dauer),
+oben rechts „Gespräch löschen“ mit eingebauter Rückfrage (0.1.35), unten das Eingabefeld. Mit HTTPS zusätzlich der Mikrofon-Knopf
+(erkannt auf dem Mac). Am Handy klappt die Gesprächsliste ein.
 Eine Seite, alles eingebettet (kein Nachladen von außen; Content-Security-Policy mit Nonce). Farben = die von KAI aus aussehen.py,
 hell und dunkel nach dem Gerät."""
 
@@ -60,6 +61,10 @@ input[type=checkbox]{accent-color:var(--primaer);width:16px;height:16px}
 .haupt{display:flex;flex-direction:column;min-height:0;padding:18px 28px 0}
 .kopf{display:flex;gap:10px;align-items:flex-start}
 .kopf .titel{font-size:16px;font-weight:700;overflow-wrap:anywhere}
+.kopf .mitte{flex:1;min-width:0}
+.bestaetigen{display:flex;flex-wrap:wrap;gap:10px;align-items:center;background:var(--flaeche2);border:1px solid var(--rot);color:var(--rot);border-radius:10px;padding:8px 12px;margin:8px 0}
+.bestaetigen span{flex:1;min-width:12em}
+.knopf.rot{color:var(--rot);border-color:var(--rot)}
 #menue{display:none}
 .verlauf{flex:1;overflow-y:auto;min-height:0;padding:4px 2px 12px}
 .leer{margin-top:16vh;text-align:center}
@@ -101,7 +106,7 @@ input[type=checkbox]{accent-color:var(--primaer);width:16px;height:16px}
   <form class="login" id="login-form" autocomplete="on">
     <h1>KAI KI</h1>
     <div class="klein" id="login-unter">Chat im Heimnetz</div>
-    <div id="zugang-zeile"><label class="feldname" for="zugang">Zugang</label><input type="text" id="zugang" name="username" autocomplete="username" autocapitalize="none" spellcheck="false"></div>
+    <div id="zugang-zeile"><label class="feldname" for="zugang">Benutzer</label><input type="text" id="zugang" name="username" autocomplete="username" autocapitalize="none" spellcheck="false"></div>
     <label class="feldname" for="kennwort">Kennwort</label><input type="password" id="kennwort" name="password" autocomplete="current-password">
     <button class="knopf prim gross" type="submit" id="anmelden-knopf">Anmelden</button>
     <label class="bleiben"><input type="checkbox" id="bleiben" checked> Angemeldet bleiben auf diesem Gerät: 30 Tage.</label>
@@ -118,7 +123,13 @@ input[type=checkbox]{accent-color:var(--primaer);width:16px;height:16px}
   <section class="haupt">
     <div class="kopf">
       <button class="rund" id="menue" type="button" aria-label="Gespräche"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
-      <div><div class="titel" id="titel">Neues Gespräch</div><div class="klein" id="rechnet"></div></div>
+      <div class="mitte"><div class="titel" id="titel">Neues Gespräch</div><div class="klein" id="rechnet"></div></div>
+      <button class="knopf" type="button" id="loeschen" hidden>Gespräch löschen</button>
+    </div>
+    <div class="bestaetigen" id="loeschen-frage" role="alertdialog" aria-labelledby="loeschen-text" hidden>
+      <span id="loeschen-text">Gespräch löschen? Das lässt sich nicht rückgängig machen.</span>
+      <button class="knopf rot" type="button" id="loeschen-ja">Löschen</button>
+      <button class="knopf" type="button" id="loeschen-nein">Abbrechen</button>
     </div>
     <div class="verlauf" id="verlauf" aria-live="polite"></div>
     <div class="eingabe">
@@ -192,9 +203,8 @@ input[type=checkbox]{accent-color:var(--primaer);width:16px;height:16px}
   // ---------- Anmelden ----------
   function zeigeAnmelden() {
     $('#chat').hidden = true; $('#anmelden').hidden = false
-    $('#zugang-zeile').hidden = stand && stand.anmeldung !== 'person'
     $('#login-unter').textContent = 'Chat im Heimnetz · rechnet auf ' + (stand ? stand.rechner : 'dem Mac')
-    setTimeout(function () { (stand && stand.anmeldung === 'person' ? $('#zugang') : $('#kennwort')).focus() }, 0)
+    setTimeout(function () { $('#zugang').focus() }, 0)
   }
   $('#login-form').addEventListener('submit', function (e) {
     e.preventDefault()
@@ -237,18 +247,38 @@ input[type=checkbox]{accent-color:var(--primaer);width:16px;height:16px}
     if (laufend) return hinweis('Erst die laufende Antwort abwarten oder stoppen.')
     api('/api/gespraeche/' + encodeURIComponent(id)).then(function (r) { return r.json() }).then(function (g) {
       gid = g.id; nachrichten = g.nachrichten || []; $('#titel').textContent = g.titel || 'Gespräch'
-      $('#chat').classList.remove('offen'); zeichnen(); listeLaden()
+      $('#chat').classList.remove('offen'); loeschenFrage(false); zeichnen(); listeLaden()
     }).catch(function () {})
   }
   $('#neu').addEventListener('click', function () {
     if (laufend) return hinweis('Erst die laufende Antwort abwarten oder stoppen.')
-    gid = null; nachrichten = []; $('#titel').textContent = 'Neues Gespräch'; $('#chat').classList.remove('offen'); zeichnen(); listeLaden(); $('#frage').focus()
+    gid = null; nachrichten = []; $('#titel').textContent = 'Neues Gespräch'; $('#chat').classList.remove('offen'); loeschenFrage(false); zeichnen(); listeLaden(); $('#frage').focus()
+  })
+  // ---------- Gespräch löschen (Rückfrage auf der Seite, kein Browser-Dialog) ----------
+  function loeschenFrage(an) {
+    $('#loeschen-frage').hidden = !an
+    if (an) { $('#loeschen-text').textContent = 'Gespräch „' + $('#titel').textContent + '“ löschen? Das lässt sich nicht rückgängig machen.'; $('#loeschen-nein').focus() }
+  }
+  $('#loeschen').addEventListener('click', function () {
+    if (laufend) return hinweis('Erst die laufende Antwort abwarten oder stoppen.')
+    loeschenFrage(true)
+  })
+  $('#loeschen-nein').addEventListener('click', function () { loeschenFrage(false) })
+  $('#loeschen-ja').addEventListener('click', function () {
+    if (!gid) return loeschenFrage(false)
+    $('#loeschen-ja').disabled = true
+    api('/api/gespraeche/' + encodeURIComponent(gid) + '/loeschen', { method: 'POST' })
+      .then(function (r) { return r.json().then(function (d) { if (!r.ok) throw new Error(d.fehler || 'Löschen ging nicht.') }) })
+      .then(function () { tonAus(); gid = null; nachrichten = []; $('#titel').textContent = 'Neues Gespräch'; loeschenFrage(false); hinweis('Gespräch gelöscht.'); zeichnen(); listeLaden() })
+      .catch(function (err) { hinweis(err.message, true) })
+      .then(function () { $('#loeschen-ja').disabled = false })
   })
   $('#menue').addEventListener('click', function () { $('#chat').classList.toggle('offen') })
 
   function dauerText(s) { return s == null ? '' : (s < 60 ? Math.round(s) + ' s' : Math.round(s / 60) + ' min') }
   function zeichnen(laufText) {
     var v = $('#verlauf'), unten = v.scrollHeight - v.scrollTop - v.clientHeight < 40
+    $('#loeschen').hidden = !gid
     if (!nachrichten.length && laufText == null) {
       v.innerHTML = '<div class="leer"><h2>Wie kann ich helfen?</h2><p class="klein">Rechnet auf ' + esc(stand.rechner) + ' — nichts verlässt das Heimnetz.</p></div>'
       return
@@ -258,8 +288,8 @@ input[type=checkbox]{accent-color:var(--primaer);width:16px;height:16px}
       if (m.role === 'user') html += '<div class="frage">' + esc(m.content) + '</div>'
       else {
         var an = tonNr === i
-        html += '<div class="antwort">' + md(m.content) + '</div><div class="antwortfuss"><button class="vor" type="button" data-nr="' + i + '">' +
-          (an ? STOPP + '<span>wird gesprochen …</span>' : LAUTSPRECHER + '<span>Vorlesen</span>') + '</button>' +
+        html += '<div class="antwort">' + md(m.content) + '</div><div class="antwortfuss">' + (stand.vorlesen ? '<button class="vor" type="button" data-nr="' + i + '">' +
+          (an ? STOPP + '<span>wird gesprochen …</span>' : LAUTSPRECHER + '<span>Vorlesen</span>') + '</button>' : '') +
           (m.dauer_s != null ? '<span>' + esc((m.modell ? m.modell + ' · ' : '') + dauerText(m.dauer_s)) + '</span>' : '') + '</div>'
       }
     })
