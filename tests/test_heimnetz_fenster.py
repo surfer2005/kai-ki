@@ -135,7 +135,7 @@ def test_heimnetz_gruppe(bauen, monkeypatch):
                     raster_zeile=(zeile, g.raster.cellRect(zeile, 1).getRect() if zeile >= 0 else None),
                     zugaenge=[(r, [g2.geometry().getRect() for g2 in [h.zugaenge_raster.itemAtPosition(r, c).widget()
                                for c in range(3) if h.zugaenge_raster.itemAtPosition(r, c)] if g2]) for r in range(h.zugaenge_raster.rowCount())],
-                    gruppe=(g.geometry().getRect(), g.minimumSizeHint().height()), inhalt=(inhalt.geometry().getRect(), inhalt.minimumSizeHint().height()),
+                    gruppe=(g.geometry().getRect(), g.minimumSizeHint().height(), g.layout().totalHeightForWidth(g.width()), g.minimumHeight()), inhalt=(inhalt.geometry().getRect(), inhalt.minimumSizeHint().height()),
                     fenster=f.geometry().getRect())
     for w in (h.an, h.port, h.adresse_name, h.neu_knopf, *h.quelle_knoepfe.values(), *h.anm_knoepfe.values()):
         assert w.height() >= w.minimumSizeHint().height(), f"{getattr(w, 'text', lambda: '')()} {w.height()} < {w.minimumSizeHint().height()} · {diag()!s}"

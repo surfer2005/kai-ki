@@ -371,6 +371,20 @@ class HeimnetzGruppe(QGroupBox):
             w.ensurePolished(); w.updateGeometry()
         QTimer.singleShot(0, self, self._raster_neu)          # mit Bezug auf die Gruppe: entfällt, wenn sie vorher gelöscht wird
 
+    def resizeEvent(self, ev) -> None:
+        super().resizeEvent(ev)
+        self._hoehe_nach_breite()
+
+    def _hoehe_nach_breite(self) -> None:
+        """Umbrechende Texte (Hinweise, HTTPS-Text) brauchen je nach Schrift mehr Zeilen — die Seite reserviert sonst nur die Höhe ohne
+        Umbruch und staucht die übrigen Zeilen (Mac: „+ Zugang“ 22 statt 30 Pixel). Deshalb Mindesthöhe = Höhe bei dieser Breite."""
+        lay = self.layout()
+        if lay is None or not lay.hasHeightForWidth():
+            return
+        h = lay.totalHeightForWidth(self.width())
+        if h > 0 and h != self.minimumHeight():
+            self.setMinimumHeight(h)
+
     def _raster_neu(self) -> None:
         # erst die Zugänge (setzt die Mindestgröße der Box), dann die Gruppe — beide sofort, nicht erst beim nächsten Layout-Durchlauf
         for w in self.findChildren(QWidget):
@@ -379,6 +393,7 @@ class HeimnetzGruppe(QGroupBox):
         # (auf dem Mac blieb sie bei 50 statt 66 Pixel stehen — invalidate() allein erreicht diesen Zwischenspeicher nicht)
         self.zugaenge_lay.invalidate(); self.zugaenge_box.updateGeometry()
         self.raster.invalidate(); self.raster.activate()
+        self._hoehe_nach_breite()
         self.updateGeometry()
 
     # ---------- Aktionen ----------
