@@ -123,8 +123,22 @@ def test_heimnetz_gruppe(bauen, monkeypatch):
     # je Ebene ein eigener Durchlauf — in der App erledigt das die laufende Ereignisschleife (auf dem Mac reichte einer nicht)
     for _ in range(10):
         app.processEvents()
+    def diag():
+        from PySide6.QtWidgets import QApplication as _A
+        b, g = h.zugaenge_box, h
+        zeile = next((r for r in range(g.raster.rowCount()) if g.raster.itemAtPosition(r, 1) and g.raster.itemAtPosition(r, 1).widget() is b), -1)
+        seite = f.einstellungen_seite
+        inhalt = seite.widget() if hasattr(seite, "widget") else seite
+        return dict(plattform=_A.platformName(), knopf=(h.neu_knopf.geometry().getRect(), h.neu_knopf.minimumSizeHint().height(),
+                    h.neu_knopf.sizeHint().height(), h.neu_knopf.isVisible()),
+                    box=(b.geometry().getRect(), b.minimumHeight(), b.minimumSizeHint().height(), b.sizeHint().height(), b.isVisible()),
+                    raster_zeile=(zeile, g.raster.cellRect(zeile, 1).getRect() if zeile >= 0 else None),
+                    zugaenge=[(r, [g2.geometry().getRect() for g2 in [h.zugaenge_raster.itemAtPosition(r, c).widget()
+                               for c in range(3) if h.zugaenge_raster.itemAtPosition(r, c)] if g2]) for r in range(h.zugaenge_raster.rowCount())],
+                    gruppe=(g.geometry().getRect(), g.minimumSizeHint().height()), inhalt=(inhalt.geometry().getRect(), inhalt.minimumSizeHint().height()),
+                    fenster=f.geometry().getRect())
     for w in (h.an, h.port, h.adresse_name, h.neu_knopf, *h.quelle_knoepfe.values(), *h.anm_knoepfe.values()):
-        assert w.height() >= w.minimumSizeHint().height(), (getattr(w, "text", lambda: "")(), w.height(), w.minimumSizeHint().height())
+        assert w.height() >= w.minimumSizeHint().height(), f"{getattr(w, 'text', lambda: '')()} {w.height()} < {w.minimumSizeHint().height()} · {diag()!s}"
     # Wischen über das Zahlenfeld „Anschluss“ ändert den Wert nicht (wie bei den Auswahlfeldern)
     from PySide6.QtCore import QPoint, QPointF, Qt
     from PySide6.QtGui import QWheelEvent
