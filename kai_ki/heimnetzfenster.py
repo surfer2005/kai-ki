@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (QAbstractButton, QButtonGroup, QComboBox, QDialog
                                QWidget)
 
 from . import heimnetz
-from .aussehen import FARBEN, aktuell, farbe, primaer, ton
+from .aussehen import FARBEN, aktuell, farbe, kein_wischen, primaer, ton
 from .heimnetz_qr import QrFehler, qr_matrix
 
 
@@ -174,6 +174,7 @@ class HeimnetzGruppe(QGroupBox):
         self.reihe("Adresse im Heimnetz", z)
         z = QWidget(); h = QHBoxLayout(z); h.setContentsMargins(0, 0, 0, 0)
         self.port = QSpinBox(); self.port.setRange(1024, 65535); self.port.setValue(self.e["port"]); self.port.setMinimumWidth(90)
+        kein_wischen(self.port)
         self.port.setToolTip("Anschluss der Chat-Seite (Vorgabe 8080); gilt nach dem Verlassen des Feldes")
         self.port.editingFinished.connect(self.port_gesetzt)
         pl = QLabel("Vorgabe 8080 — nur ändern, wenn ein anderes Programm ihn belegt."); ton(pl, "leise")

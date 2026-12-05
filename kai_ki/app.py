@@ -52,26 +52,6 @@ MODUS_SYMBOL = {"hell": "sonne", "system": "system", "dunkel": "mond"}
 MODUS_NAME = {"hell": "Hell", "system": "Wie macOS", "dunkel": "Dunkel"}
 
 
-class KeinWischen(QObject):
-    """Auswahlfelder ändern sich NUR per Klick (Peter 2026-12-02: „nicht einfach rüberwischen und keiner weiß es“ — ein Wischen
-    über das Feld „Modell“ hatte das KAI-Modell umgestellt und 9,5 GB geladen). Das Wischen scrollt stattdessen die Seite."""
-
-    def eventFilter(self, obj, ev):
-        if ev.type() == QEvent.Wheel and isinstance(obj, (QComboBox, QAbstractSpinBox)) and not (isinstance(obj, QComboBox) and obj.view().isVisible()):
-            w = obj.parentWidget()
-            while w is not None and not isinstance(w, QAbstractScrollArea):
-                w = w.parentWidget()
-            if w is not None:
-                QApplication.sendEvent(w.verticalScrollBar(), ev)
-            return True
-        return False
-
-
-def kein_wischen(app) -> None:
-    if not getattr(app, "_kein_wischen", None):
-        app._kein_wischen = KeinWischen(app); app.installEventFilter(app._kein_wischen)
-
-
 class Hauptbereich(QWidget):
     """Seitenleiste links (wie die Claude-App, Peter 2026-12-02) und rechts die Seiten: oben Chat · Aktivität · Training ·
     Aufräumen, darunter die Gespräche, ganz unten „Einstellungen“ (0.1.27, Klick-Dummy). Hat die Reiter-Schnittstelle von
@@ -298,8 +278,7 @@ class Fenster(QMainWindow):
         self.protokoll = Protokoll()                 # Aktivität: läuft gerade + erledigt (bleibt nach Neustart)
         self.lader = Lader()                         # Laden im Hintergrund (nur über Einstellungen → Modelle)
         self.mac_stand: dict = {}; self._mac_misst = False   # Zustand des Macs für die Aktivität (0.1.31)
-        kein_wischen(QApplication.instance())
-        self.bote = Bote()
+        self.bote = Bote(self)
         self.bote.meldung.connect(self.meldung)
         self.bote.erledigt.connect(self.erledigt)
         self.bote.status.connect(self.status_setzen)

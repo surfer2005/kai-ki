@@ -95,5 +95,8 @@ def test_seitenleiste_wie_reiter(app, tmp_path, monkeypatch):
         ev = QWheelEvent(QPointF(5, 5), QPointF(5, 5), QPoint(0, 0), QPoint(0, -120), Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
         app.sendEvent(f.modell, ev); app.processEvents()
         assert f.modell.currentIndex() == vorher
+        # 0.1.34: das erledigt der Stil (kein app-weiter Ereignisfilter mehr — der stürzte in den Fenstertests ab)
+        from kai_ki import aussehen
+        assert isinstance(aussehen._stil[0], aussehen.KaiStil) and aussehen._stil[0].objectName() == "fusion"
     finally:
         f.tray.hide(); f.hide(); f.deleteLater(); app.processEvents()

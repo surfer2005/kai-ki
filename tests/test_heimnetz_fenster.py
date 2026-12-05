@@ -17,6 +17,8 @@ def freier_port() -> int:
         return s.getsockname()[1]
 
 
+_BEHALTEN = []          # Fenster aller Tests dieses Moduls (s. Ende der Fixture)
+
 @pytest.fixture()
 def bauen(tmp_path, monkeypatch):
     monkeypatch.setenv("KAI_KI_ORDNER", str(tmp_path))
@@ -41,7 +43,10 @@ def bauen(tmp_path, monkeypatch):
     neu.app = app
     yield neu
     for f in fenster:
-        f.heimnetz.stoppen(); f.tray.hide(); f.hide(); f.deleteLater()
+        f.heimnetz.stoppen(); f.tray.hide(); f.hide()
+    # Fenster NICHT löschen, sondern bis zum Ende behalten: ein gelöschtes Fenster wurde erst im nächsten Test zerstört, und der
+    # app-weite Ereignisfilter (KeinWischen) bekam dabei Ereignisse des halb zerstörten Fensters → Absturz (Segmentation fault)
+    _BEHALTEN.extend(fenster)
     app.processEvents()
 
 
@@ -91,6 +96,7 @@ def test_heimnetz_gruppe(bauen, monkeypatch):
             class Bote(QObject):
                 entfernen = Signal()
             self._b = Bote(); self.entfernen = self._b.entfernen
+            _BEHALTEN.append(self)   # nie mitten im Lauf vom Speicherbereiniger löschen lassen (Qt-Objekte ohne Eltern → Absturz im Ereignisfilter)
 
         def exec(self):
             from PySide6.QtWidgets import QDialog
@@ -119,6 +125,13 @@ def test_heimnetz_gruppe(bauen, monkeypatch):
         app.processEvents()
     for w in (h.an, h.port, h.adresse_name, h.neu_knopf, *h.quelle_knoepfe.values(), *h.anm_knoepfe.values()):
         assert w.height() >= w.minimumSizeHint().height(), (getattr(w, "text", lambda: "")(), w.height(), w.minimumSizeHint().height())
+    # Wischen über das Zahlenfeld „Anschluss“ ändert den Wert nicht (wie bei den Auswahlfeldern)
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtGui import QWheelEvent
+    vorher = h.port.value()
+    app.sendEvent(h.port, QWheelEvent(QPointF(5, 5), QPointF(5, 5), QPoint(0, 0), QPoint(0, 120), Qt.NoButton, Qt.NoModifier,
+                                      Qt.NoScrollPhase, False)); app.processEvents()
+    assert h.port.value() == vorher
     if shutil.which("openssl"):
         h.https.click(); app.processEvents()
         assert f.heimnetz.laeuft() and h.qr_zeile.isVisibleTo(h) and h.qr.matrix and "/einrichten" in h.qr_text.text()

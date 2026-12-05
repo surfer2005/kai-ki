@@ -132,7 +132,7 @@ class ChatFenster(QWidget):
         self.weiter = True
         self.aufnahme = None                     # (QAudioSource, QIODevice, bytearray, Format, Beginn)
         self.gid: str | None = None              # gespeichertes Gespräch (verlauf.py)
-        self.bote = ChatBote()
+        self.bote = ChatBote(self)
         self.bote.text.connect(self.zeigen_laufend); self.bote.fertig.connect(self.antwort_fertig)
         self.bote.erkannt.connect(self.erkannt); self.bote.hinweis.connect(lambda t: self.hinweis.setText(t))
         self.bote.vorgelesen.connect(self.vorgelesen); self.bote.titel.connect(self.titel_bekommen)

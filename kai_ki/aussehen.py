@@ -2,8 +2,9 @@
 EINE Stelle für Farben, Schrift und Formen — die Farben sind die von KAI (client/src/styles/grundwerte.css), damit App und KAI
 gleich aussehen. Drei Modi: hell, dunkel, „system“ (folgt macOS). Umschalten wirkt sofort auf alle Fenster: Farben hängen nicht
 an einzelnen Widgets, sondern an Eigenschaften (`ton`, `primaer`, …), die das gemeinsame Stylesheet auswertet."""
-from PySide6.QtCore import QByteArray, QSize, Qt
+from PySide6.QtCore import QByteArray, QEvent, QObject, QSize, Qt
 from PySide6.QtGui import QColor, QGuiApplication, QIcon, QPainter, QPalette, QPixmap
+from PySide6.QtWidgets import QAbstractScrollArea, QApplication, QProxyStyle, QStyle, QStyleFactory
 
 # KAI-Farben (grundwerte.css): hell und dunkel
 FARBEN = {
@@ -304,6 +305,48 @@ def palette(n: str) -> QPalette:
     return p
 
 
+class KaiStil(QProxyStyle):
+    """Fusion (gleiche Optik auf jedem Mac) — und Auswahlfelder ändern sich NICHT beim Wischen (Peter 2026-12-02: „nicht einfach
+    rüberwischen und keiner weiß es“ — ein Wischen über „Modell“ hatte das KAI-Modell umgestellt). Das Wischen geht an die Seite weiter
+    und scrollt sie. Ersetzt in 0.1.34 den app-weiten Ereignisfilter: der lief für JEDES Ereignis durch Python, bremste und stürzte ab,
+    wenn ein Qt-Objekt gerade in einem anderen Faden zerstört wurde (Fenstertests: Segmentation fault)."""
+
+    def __init__(self):
+        super().__init__(QStyleFactory.create("Fusion"))
+        self.setObjectName("fusion")
+
+    def styleHint(self, hint, option=None, widget=None, returnData=None):
+        if hint == QStyle.StyleHint.SH_ComboBox_AllowWheelScrolling:
+            return 0
+        return super().styleHint(hint, option, widget, returnData)
+
+
+class _KeinWischen(QObject):
+    """Zahlenfelder (QSpinBox): Wischen ändert den Wert nicht, sondern scrollt die Seite. Nur an den Feldern selbst eingehängt."""
+
+    def eventFilter(self, obj, ev):
+        if ev.type() != QEvent.Type.Wheel:
+            return False
+        w = obj.parentWidget()
+        while w is not None and not isinstance(w, QAbstractScrollArea):
+            w = w.parentWidget()
+        if w is not None:
+            QApplication.sendEvent(w.verticalScrollBar(), ev)
+        return True
+
+
+_wischfilter: list = []
+_stil: list = []
+
+
+def kein_wischen(*felder) -> None:
+    """Wischen über diese Zahlenfelder scrollt die Seite statt den Wert zu ändern (Auswahlfelder erledigt KaiStil)."""
+    if not _wischfilter:
+        _wischfilter.append(_KeinWischen(QApplication.instance()))
+    for f in felder:
+        f.installEventFilter(_wischfilter[0])
+
+
 def anwenden(app, modus: str) -> str:
     """Modus setzen (hell | dunkel | system) — Fusion-Stil, KAI-Farben, gemeinsames Stylesheet. Gibt 'hell'/'dunkel' zurück."""
     modus = modus if modus in MODI else "system"
@@ -313,8 +356,9 @@ def anwenden(app, modus: str) -> str:
         pass
     n = name_fuer(modus)
     _aktuell.update(modus=modus, name=n)
-    if app.style().objectName().lower() != "fusion":
-        app.setStyle("Fusion")                    # gleiche Optik auf jedem Mac, folgt der Palette vollständig
+    if not _stil:                                 # einmal je App (mit Stylesheet meldet app.style() einen Hüllstil, nicht KaiStil)
+        _stil.append(KaiStil())                   # Verweis behalten — sonst räumt Python das Stil-Objekt weg
+        app.setStyle(_stil[0])                    # Fusion: gleiche Optik auf jedem Mac, folgt der Palette vollständig; kein Wischen
     if modus != "system":
         try:                                      # Qt 6.8: auch die Systemteile (Menüs, Dialoge) passend
             app.styleHints().setColorScheme(Qt.ColorScheme.Dark if n == "dunkel" else Qt.ColorScheme.Light)

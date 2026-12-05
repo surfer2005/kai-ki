@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (QAbstractButton, QApplication, QButtonGroup, QChe
                                QLineEdit, QMessageBox, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSpinBox,
                                QStackedWidget, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
-from .aussehen import farbe as modusfarbe, primaer, symbol, ton
+from .aussehen import farbe as modusfarbe, kein_wischen, primaer, symbol, ton
 from . import aufraeumen as af
 from . import einstellungen, microsoft
 from . import postfach as pf
@@ -525,7 +525,7 @@ class KontoFormular(QWidget):
         super().__init__()
         self.fenster, self.konto_alt, self.ergebnis = fenster, None, None
         self._abbruch = threading.Event()
-        self.bote = AufraeumBote(); self.bote.erledigt.connect(lambda f: f())
+        self.bote = AufraeumBote(self); self.bote.erledigt.connect(lambda f: f())
         v = QVBoxLayout(self); v.setContentsMargins(0, 0, 0, 0); v.setSpacing(14)
         k1, k1v = _karte()
         self.form_titel = _titel("Postfach verbinden"); k1v.addWidget(self.form_titel)
@@ -552,6 +552,7 @@ class KontoFormular(QWidget):
         self.passwort = QLineEdit(); self.passwort.setEchoMode(QLineEdit.Password)
         self.host = QLineEdit(); self.host.setPlaceholderText("imap.beispiel.de")
         self.port = QSpinBox(); self.port.setRange(1, 65535); self.port.setValue(993)
+        kein_wischen(self.port)
         self.sicherheit = QComboBox(); self.sicherheit.addItem("SSL/TLS (meist Port 993)", "ssl"); self.sicherheit.addItem("STARTTLS (meist 143)", "starttls")
         self.benutzer = QLineEdit(); self.benutzer.setPlaceholderText("(wie die Adresse)")
         self.client_id = QLineEdit(); self.client_id.setPlaceholderText("z. B. 1a2b3c4d-… (siehe README)")
@@ -763,7 +764,7 @@ class AufraeumFenster(QWidget):
         self._lauf_beginn = 0.0
         self._baum_fuellen = False
         self._ordner_laden_lassen = False
-        self.bote = AufraeumBote()
+        self.bote = AufraeumBote(self)
         self.bote.stand.connect(self._stand); self.bote.eintrag.connect(self._eintrag); self.bote.fertig.connect(self._fertig)
         self.bote.erledigt.connect(lambda f: f())
         self._gruppen_uhr = QTimer(self); self._gruppen_uhr.setSingleShot(True); self._gruppen_uhr.setInterval(250)
@@ -968,8 +969,10 @@ class AufraeumFenster(QWidget):
         self.inhalt.setToolTip("Aus: nur nach Name, Typ und Datum einordnen — viel schneller, aber ungenauer.")
         self.unterordner = QCheckBox("Unterordner der Aufräumen-Ordner einbeziehen"); self.unterordner.setChecked(True)
         self.seiten = QSpinBox(); self.seiten.setRange(1, 10); self.seiten.setValue(2)
+        kein_wischen(self.seiten)
         self.seiten.setToolTip("So viele Seiten liest die App je PDF (Textebene bzw. Texterkennung).")
         self.max_dateien = QSpinBox(); self.max_dateien.setRange(1, 5000); self.max_dateien.setValue(300); self.max_dateien.setSingleStep(50)
+        kein_wischen(self.max_dateien)
         self.max_dateien.setToolTip("Gilt nur für die Dateien, die aufgeräumt werden. Die KI braucht je Datei einige Sekunden.")
         gv.addWidget(self.inhalt); gv.addWidget(self.unterordner)
         z = QHBoxLayout(); z.setSpacing(6)
@@ -1040,6 +1043,7 @@ class AufraeumFenster(QWidget):
         self.pf_ungelesen.setToolTip("Ungelesene Mails bekommen keinen Vorschlag und bleiben, wo sie sind.")
         self.pf_ungelesen.toggled.connect(lambda _c: self._mail_auswahl_geaendert(zaehlen=True))
         self.pf_max = QSpinBox(); self.pf_max.setRange(1, 5000); self.pf_max.setValue(300); self.pf_max.setSingleStep(50)
+        kein_wischen(self.pf_max)
         self.pf_max.setToolTip("Die KI braucht je Mail einige Sekunden.")
         self.pf_max.valueChanged.connect(lambda _v: self._mail_auswahl_geaendert())
         z.addWidget(self.pf_ungelesen); z.addSpacing(16); z.addWidget(QLabel("höchstens")); z.addWidget(self.pf_max); z.addWidget(QLabel("Mails"))

@@ -43,7 +43,7 @@ class TrainingFenster(QScrollArea):
     def __init__(self, cfg: dict, ki_laeuft, ki_anhalten, modell_verwenden):
         super().__init__()
         self.cfg, self.ki_laeuft, self.ki_anhalten, self.modell_verwenden = cfg, ki_laeuft, ki_anhalten, modell_verwenden
-        self.bote = TrainingBote()
+        self.bote = TrainingBote(self)
         self.bote.meldung.connect(self._meldung); self.bote.eingerichtet.connect(self._eingerichtet)
         self.bote.daten.connect(self._daten); self.bote.zeile.connect(self._zeile); self.bote.fertig.connect(self._fertig)
         self.datei: Path | None = None
