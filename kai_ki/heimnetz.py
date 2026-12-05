@@ -469,6 +469,12 @@ def _openssl(*argumente: str, cwd: Path) -> None:
         raise HeimnetzFehler("Zertifikat ließ sich nicht erzeugen (openssl): " + (r.stderr or r.stdout).strip()[-300:])
 
 
+def _cn(text: str) -> str:
+    """Common Name höchstens 64 Zeichen (X.509) — macOS-Rechnernamen können länger sein (GitHub-Mac: 67 Zeichen → openssl bricht ab).
+    Maßgeblich für Browser sind ohnehin die Namen im subjectAltName, nicht der CN."""
+    return text if len(text) <= 64 else text[:61] + "..."
+
+
 def zertifikate(namen: list[str], ips: list[str], tage_server: int = 397) -> dict:
     """Eigene Zertifizierungsstelle (einmal, 10 Jahre) und ein Server-Zertifikat für diesen Mac (Name + Adressen; neu, wenn sich die
     Adressen ändern oder es bald abläuft). → {ca, cert, key, ca_der} (Pfade). Erzeugt mit openssl, das macOS mitbringt."""
@@ -479,15 +485,16 @@ def zertifikate(namen: list[str], ips: list[str], tage_server: int = 397) -> dic
     san = ",".join(san_teile)
     (d / "openssl.cnf").write_text(OPENSSL_KONFIG.format(san=san), "utf-8")
     if not (ca_key.exists() and ca_pem.exists()):
+        ca_name = _cn("KAI KI Heimnetz (" + (namen[0] if namen else "Mac") + ")")
         _openssl("req", "-x509", "-new", "-nodes", "-newkey", "rsa:2048", "-sha256", "-days", "3650", "-keyout", "ca.key", "-out", "ca.pem",
-                 "-subj", f"/CN=KAI KI Heimnetz ({namen[0] if namen else 'Mac'})/O=KAI KI", "-config", "openssl.cnf", "-extensions", "ca",
+                 "-subj", f"/CN={ca_name}/O=KAI KI", "-config", "openssl.cnf", "-extensions", "ca",
                  cwd=d)
         os.chmod(ca_key, 0o600)
         cert.unlink(missing_ok=True)
     alt = _json_lesen(merk, {})
     if not (cert.exists() and key.exists()) or alt.get("san") != san or time.time() > alt.get("ablauf", 0) - 30 * 86400:
         _openssl("req", "-new", "-nodes", "-newkey", "rsa:2048", "-sha256", "-keyout", "server.key", "-out", "server.csr",
-                 "-subj", f"/CN={namen[0] if namen else 'localhost'}", "-config", "openssl.cnf", cwd=d)
+                 "-subj", f"/CN={_cn(namen[0] if namen else 'localhost')}", "-config", "openssl.cnf", cwd=d)
         _openssl("x509", "-req", "-in", "server.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-set_serial", str(secrets.randbits(63)),
                  "-days", str(tage_server), "-sha256", "-out", "server.pem", "-extfile", "openssl.cnf", "-extensions", "srv", cwd=d)
         os.chmod(key, 0o600)

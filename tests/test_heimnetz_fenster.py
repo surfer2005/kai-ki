@@ -114,7 +114,7 @@ def test_heimnetz_gruppe(bauen, monkeypatch):
     r = requests.get(f"http://127.0.0.1:{h.e['port']}/api/stand", timeout=5)
     assert r.json()["anmeldung"] == "person"
     for w in (h.an, h.port, h.adresse_name, h.neu_knopf, *h.quelle_knoepfe.values(), *h.anm_knoepfe.values()):
-        assert w.height() >= w.minimumSizeHint().height(), w
+        assert w.height() >= w.minimumSizeHint().height(), (getattr(w, "text", lambda: "")(), w.height(), w.minimumSizeHint().height())
     if shutil.which("openssl"):
         h.https.click(); app.processEvents()
         assert f.heimnetz.laeuft() and h.qr_zeile.isVisibleTo(h) and h.qr.matrix and "/einrichten" in h.qr_text.text()

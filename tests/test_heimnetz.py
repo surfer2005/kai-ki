@@ -441,3 +441,13 @@ def test_eigenes_modell_startet_bei_bedarf_laedt_aber_nicht(dienst, monkeypatch)
     ev, _ = fragen(d, requests.Session(), "Hallo")
     assert eng.gestartet == 1 and any(e["art"] == "hinweis" and "wird gestartet" in e["text"] for e in ev)
     assert "".join(e["t"] for e in ev if e["art"] == "stueck") == "Felchen nach Müllerin-Art."
+
+
+@pytest.mark.skipif(not shutil.which("openssl"), reason="openssl fehlt")
+def test_zertifikat_mit_langem_rechnernamen(tmp_path, monkeypatch):
+    """macOS-Rechnernamen können länger als die 64 Zeichen eines Common Name sein (GitHub-Mac: 67) — openssl brach dann ab (0.1.34)."""
+    monkeypatch.setattr(heimnetz, "ordner", lambda: tmp_path)
+    lang = "sjc20-cw715-805853b2-bba7-4f6e-aa35-b7264cd218c2-12C5CE9E7CF9.local"
+    assert len(lang) > 64 and len(heimnetz._cn(lang)) == 64 and heimnetz._cn("kurz") == "kurz"
+    z = heimnetz.zertifikate([lang], ["192.168.178.40"])
+    assert all(p.exists() for p in map(__import__("pathlib").Path, (z["ca"], z["cert"], z["key"])))

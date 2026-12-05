@@ -318,6 +318,9 @@ class HeimnetzGruppe(QGroupBox):
                                     "Spracheingabe bei Android) — geht ohne HTTPS in jedem Feld.")
             self.qr_zeile.setVisible(False)
         self.stand_zeigen()
+        # Zeilen ein-/ausgeblendet: Raster sofort neu berechnen und die Seite (Scrollbereich) mitwachsen lassen — sonst bleibt ein eben
+        # wieder gezeigter Knopf bis zum nächsten Durchlauf gestaucht (auf dem Mac vom Fenstertest gefunden, 0.1.34)
+        self.raster.invalidate(); self.raster.activate(); self.updateGeometry()
 
     def _eigen_name(self) -> str:
         try:
