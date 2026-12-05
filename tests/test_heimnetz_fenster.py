@@ -113,6 +113,10 @@ def test_heimnetz_gruppe(bauen, monkeypatch):
     import requests
     r = requests.get(f"http://127.0.0.1:{h.e['port']}/api/stand", timeout=5)
     assert r.json()["anmeldung"] == "person"
+    # mehrmals Ereignisse abarbeiten: nach dem Ein-/Ausblenden wächst die Seite über mehrere Ebenen (Gruppe → Seite → Scrollbereich),
+    # je Ebene ein eigener Durchlauf — in der App erledigt das die laufende Ereignisschleife (auf dem Mac reichte einer nicht)
+    for _ in range(10):
+        app.processEvents()
     for w in (h.an, h.port, h.adresse_name, h.neu_knopf, *h.quelle_knoepfe.values(), *h.anm_knoepfe.values()):
         assert w.height() >= w.minimumSizeHint().height(), (getattr(w, "text", lambda: "")(), w.height(), w.minimumSizeHint().height())
     if shutil.which("openssl"):
