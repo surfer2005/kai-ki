@@ -292,7 +292,7 @@ def test_chat_helfer_je_weiterem_platz(monkeypatch):
         def hallo(self, *a, **k):
             return {}
 
-        def auftrag(self, warten_ms=20000, arten=("lesen", "sprechen", "chat", "hoeren")):
+        def auftrag(self, warten_ms=20000, arten=("lesen", "sprechen", "chat", "hoeren"), zwecke=None):
             abgeholt.append(tuple(arten)); time.sleep(0.05); return None
 
     class FakeEngine:

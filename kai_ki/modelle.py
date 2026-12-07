@@ -13,6 +13,7 @@ from . import engine
 from .einstellungen import MODELLE, geladen_liste, geladen_merken, modelle_verfuegbar
 
 TTS_GB = 4.5                         # Qwen3-TTS 1.7B bf16 je Modell (Hugging Face, mlx-community, gut 4,5 GB)
+SCHNELL_GB = 2.0                     # Qwen3-TTS 0.6B 8 bit samt Sprach-Tokenizer (Hugging Face, mlx-community, 1,99 GB)
 
 
 def antwort_eintraege() -> list[dict]:
@@ -25,7 +26,8 @@ def antwort_eintraege() -> list[dict]:
 
 # Gruppen nach Zweck (0.1.35, Klick-Dummy „KAI KI“ Version 8, Einstellungen → Allgemein → „Modelle auf diesem Mac“)
 NICHT_MEHR = "Nicht mehr benutzt"
-ZWECK = {"qwen-klon": "spricht die Männerstimme",
+ZWECK = {"qwen-klon": "spricht die Männerstimme — Vertonen (Erklärvideos, Hörprobe); Vorlesen nur, solange „schnell“ fehlt",
+         "qwen-schnell": "liest Antworten vor — schneller, gleiche Männerstimme; fehlt es, liest Qwen3-TTS vor",
          "qwen-entwurf": "nur einmal nötig, um die Männerstimme zu erzeugen — danach entfernbar",
          "whisper": "erkennt gesprochene Fragen",
          "chatterbox": "wird nicht mehr benutzt — „Entfernen …“ löscht Modell und eigene Python-Umgebung; was Vorlesen, Mikrofon und "
@@ -36,6 +38,7 @@ def eintraege() -> list[dict]:
     """Alle Modelle in der Reihenfolge der Anzeige: Antworten · Vorlesen · Mikrofon · (Nicht mehr benutzt: Chatterbox)."""
     return antwort_eintraege() + [
         {"id": "qwen-klon", "gruppe": "Vorlesen", "name": "Qwen3-TTS", "groesse": "ca. 4,5 GB", "gb": TTS_GB},
+        {"id": "qwen-schnell", "gruppe": "Vorlesen", "name": "Qwen3-TTS schnell (Vorlesen)", "groesse": "ca. 2 GB", "gb": SCHNELL_GB},
         {"id": "qwen-entwurf", "gruppe": "Vorlesen", "name": "Qwen3-TTS Stimmentwurf", "groesse": "ca. 4,5 GB", "gb": TTS_GB},
         {"id": "whisper", "gruppe": "Mikrofon", "name": "Whisper", "groesse": "ca. 1,6 GB", "gb": 1.6},
         {"id": "chatterbox", "gruppe": NICHT_MEHR, "name": "Chatterbox", "groesse": "", "gb": 0, "nur_entfernen": True},
@@ -61,10 +64,9 @@ def auf_dem_mac(mid: str) -> bool:
 
 
 def _da(mid: str) -> bool:
-    if mid in ("qwen-klon", "qwen-entwurf"):
+    if mid in QWEN_REPO:
         from . import sprecher_qwen as q
-        repo = q.MODELL_KLON if mid == "qwen-klon" else q.MODELL_ENTWURF
-        return q.MARKE.exists() and _hf_da(q.QWEN / "hf", repo)
+        return q.MARKE.exists() and _hf_da(q.QWEN / "hf", qwen_repo(mid))
     if mid == "chatterbox":
         from . import umgebung
         return umgebung.chatterbox_da()
@@ -72,6 +74,15 @@ def _da(mid: str) -> bool:
         from . import hoerer as h
         return h.MARKE.exists() and _hf_da(h.HOERER / "hf", h.MODELL)
     return False
+
+
+QWEN_REPO = ("qwen-klon", "qwen-entwurf", "qwen-schnell")
+
+
+def qwen_repo(mid: str) -> str:
+    """Hugging-Face-Name eines Qwen3-TTS-Eintrags."""
+    from . import sprecher_qwen as q
+    return {"qwen-klon": q.MODELL_KLON, "qwen-entwurf": q.MODELL_ENTWURF, "qwen-schnell": q.MODELL_SCHNELL}[mid]
 
 
 def passt(e: dict, ram: int | None) -> bool:
@@ -148,10 +159,10 @@ def laden(mid: str, fortschritt=lambda text, prozent: None, halt: threading.Even
         return
     if mid.startswith("llm:"):
         engine.herunterladen(mid[4:], fortschritt=fortschritt, halt=halt, melden=melden)
-    elif mid in ("qwen-klon", "qwen-entwurf"):
+    elif mid in QWEN_REPO:
         from . import sprecher_qwen as q
         q.einrichten(melden)
-        _snapshot(q.PYTHON, q.QWEN / "hf", q.MODELL_KLON if mid == "qwen-klon" else q.MODELL_ENTWURF, fortschritt, TTS_GB, halt,
+        _snapshot(q.PYTHON, q.QWEN / "hf", qwen_repo(mid), fortschritt, SCHNELL_GB if mid == "qwen-schnell" else TTS_GB, halt,
                   q.QWEN / "laden.log")
     elif mid == "whisper":
         from . import hoerer as h
@@ -172,10 +183,9 @@ def entfernen(mid: str) -> int:
         n = engine.ordner_bytes(d) if d.exists() else 0
         shutil.rmtree(d, ignore_errors=True)
         return n
-    if mid in ("qwen-klon", "qwen-entwurf"):
+    if mid in QWEN_REPO:
         from . import sprecher_qwen as q
-        repo = q.MODELL_KLON if mid == "qwen-klon" else q.MODELL_ENTWURF
-        return weg(q.QWEN / "hf" / "hub" / ("models--" + repo.replace("/", "--")))
+        return weg(q.QWEN / "hf" / "hub" / ("models--" + qwen_repo(mid).replace("/", "--")))
     if mid == "chatterbox":                       # ganz: Modell, eigene Umgebung, Marke, Protokoll, nur-eigene Pakete (umgebung.py)
         from . import umgebung
         return umgebung.chatterbox_entfernen()

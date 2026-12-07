@@ -7,7 +7,12 @@ Ab 0.1.35 (Klick-Dummy „KAI KI“ Version 8, Einstellungen → KAI → „Was 
 alle Verbindungen gemeinsam). Abgeholt werden nur die eingeschalteten Arten; sind alle aus, holt der Ablauf nichts mehr, meldet sich aber
 weiter bei KAI (`hallo` mit `aufgaben` und `stimme_an`, damit KAI sagen kann, dass gerade kein KI-Gerät eine Aufgabe übernimmt).
 Sprechaufträge tragen `zweck`: 'vorlesen' (KI-Chat) geht nur mit „Stimme geladen halten“ an — sonst sofort zurück „Die Stimme ist auf dem
-KI-Gerät ausgeschaltet.“; 'vertonen' (Hörprobe, Erklärvideos; fehlt der Zweck, gilt er) läuft immer."""
+KI-Gerät ausgeschaltet.“; 'vertonen' (Hörprobe, Erklärvideos; fehlt der Zweck, gilt er) läuft immer.
+
+Ab 0.1.36: KAI liest Antworten SATZWEISE vor (je Antwort mehrere kleine Sprechaufträge, Vorlesen vor Vertonen). Beim Abholen schickt der
+Ablauf `zwecke` mit (Vorlesen nur, wenn „Stimme geladen halten“ an ist) — so geht ein Vorlese-Stück nie an einen Mac, auf dem die Stimme
+aus ist, solange ein anderer sie geladen hat. Nach einem Stück meldet er sich nur dann neu bei KAI, wenn er dazwischen „lädt“ gemeldet hat
+(kein zusätzlicher Aufruf je Satz)."""
 import base64
 import threading
 import time
@@ -28,6 +33,18 @@ def arten_an(einstellung: dict) -> tuple:
     """Eingeschaltete Auftragsarten (Einstellungen → KAI) in der Reihenfolge von KAI."""
     a = (einstellung or {}).get("aufgaben") or {}
     return tuple(x for x in ARTEN if a.get(x, True))
+
+
+def zwecke_an(einstellung: dict) -> tuple:
+    """Welche Sprechaufträge dieser Mac abholt: Vertonen immer (lädt die Stimme selbst), Vorlesen nur mit „Stimme geladen halten“ an."""
+    e = einstellung or {}
+    a = e.get("aufgaben") or {}
+    raus = []
+    if a.get("vorlesen", True) and e.get("stimme_an", True):
+        raus.append("vorlesen")
+    if a.get("vertonen", True):
+        raus.append("vertonen")
+    return tuple(raus)
 
 
 def aufgabe_mit_texterkennung(aufgabe: str, ocr_text: str) -> str:
@@ -104,7 +121,8 @@ class Arbeiter(threading.Thread):
                 if not arten:
                     self.halt.wait(2)
                     continue
-                a = self.kai.auftrag(arten=arten)
+                e = self.einstellung()
+                a = self.kai.auftrag(arten=arten, zwecke=zwecke_an(e) if "sprechen" in arten else None)
                 if a:
                     {"sprechen": self.sprechen, "chat": self.chatten, "hoeren": self.hoeren}.get(a.get("art"), self.bearbeiten)(a)
             except KaiFehler as e:
@@ -134,7 +152,7 @@ class Arbeiter(threading.Thread):
         geladen; 'vertonen' (Hörprobe, Erklärvideos) läuft immer und lädt die Stimme bei Bedarf (der Stand geht an KAI)."""
         zweck = zweck_von(a.get("zweck"))
         self.begonnen({"id": a["id"], "art": "sprechen", "text": (a.get("text") or "")[:80]})
-        beginn, letzt = time.time(), [0.0]
+        beginn, letzt, gemeldet = time.time(), [0.0], [False]
         if zweck == "vorlesen" and not self.einstellung().get("stimme_an", True):
             self.kai.ergebnis(a["id"], fehler=AUS_TEXT_KAI, dauer_ms=0)
             self.erledigt({"id": a["id"], "dauer_s": 0, "ok": False, "fehler": AUS_TEXT_KAI, "art": "sprechen"})
@@ -144,7 +162,7 @@ class Arbeiter(threading.Thread):
         def fortschritt(text: str) -> None:
             self.status(text)
             if time.time() - letzt[0] > 15:
-                letzt[0] = time.time(); self.melden_kai("laedt", text)
+                letzt[0] = time.time(); gemeldet[0] = True; self.melden_kai("laedt", text)
         try:
             # Feste Stimme (Peter 2026-12-05): was KAI an Sprecher/Stimme/Stimmprobe mitschickt (z. B. für die Erklärvideos), wird nicht
             # benutzt — vermerkt in der Aktivität und im Protokoll des Sprechers
@@ -163,7 +181,8 @@ class Arbeiter(threading.Thread):
             self.kai.ergebnis(a["id"], fehler=str(e)[:500], dauer_ms=int((time.time() - beginn) * 1000))
             self.erledigt({"id": a["id"], "dauer_s": time.time() - beginn, "ok": False, "fehler": str(e), "art": "sprechen"})
         finally:
-            self.melden_kai("bereit")
+            if gemeldet[0]:                      # nur wenn „lädt“ an KAI ging — sonst kein zusätzlicher Aufruf je vorgelesenem Satz
+                self.melden_kai("bereit")
 
     def stoppen(self) -> None:
         """Ablauf anhalten. Die feste Stimme gehört der App (Laden beim Start bzw. Freigabe nach 15 Min.) und bleibt."""

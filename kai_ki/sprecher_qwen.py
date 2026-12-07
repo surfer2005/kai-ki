@@ -28,6 +28,10 @@ from .sprechtext import sprechtext
 PAKET = "mlx-audio==0.6.6"                     # Qwen3-TTS seit mlx-audio 0.6; gepinnt (älter als zwei Wochen, geprüft)
 MODELL_KLON = "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-bf16"
 MODELL_ENTWURF = "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-bf16"
+# 0.1.36 (Peter 2026-12-07): schnellere Variante NUR fürs Vorlesen — kleineres Qwen3-TTS (0.6B, 8 bit, Apache 2.0, gleiches Basismodell
+# mit Stimmnachbildung). Sie bildet denselben Referenzsatz der Männerstimme nach wie das große Modell → möglichst gleicher Klang.
+# Vertonen bleibt beim großen Modell (MODELL_KLON), unverändert.
+MODELL_SCHNELL = "mlx-community/Qwen3-TTS-12Hz-0.6B-Base-8bit"
 STAND = "1"
 QWEN = ORDNER / "sprecher-qwen"
 UMGEBUNG = QWEN / "umgebung"
@@ -150,8 +154,10 @@ def mitschrift_holen(probe_pfad: str, schluessel: str, hoeren) -> str:
 
 
 class QwenSprecher:
-    def __init__(self, hoerer_holen=None):
+    def __init__(self, hoerer_holen=None, modell: str = MODELL_KLON, name: str = "Qwen3-TTS"):
         self.proc = None
+        self.modell = modell                      # MODELL_KLON (Vertonen; Vorlesen ohne schnelle Variante) oder MODELL_SCHNELL (Vorlesen)
+        self.name = name
         self.lock = threading.Lock()
         self.hoerer_holen = hoerer_holen          # () → Hoerer (Whisper) — für die Mitschrift der Stimmprobe
         atexit.register(self.stoppen)             # auch bei Cmd+Q / Absturz der Oberfläche nicht weiterlaufen lassen
@@ -163,16 +169,22 @@ class QwenSprecher:
         if self.bereit():
             return
         einrichten(fortschritt)
-        skript = QWEN / "dienst.py"; skript.write_text(DIENST, "utf-8")
+        skript = QWEN / "dienst.py"
+        try:                                      # zwei Sprecher (Vorlesen/Vertonen) teilen die Datei — nur schreiben, wenn sie abweicht
+            alt = skript.read_text("utf-8")
+        except OSError:
+            alt = None
+        if alt != DIENST:
+            tmp = skript.with_suffix(".tmp"); tmp.write_text(DIENST, "utf-8"); tmp.replace(skript)
         env = {**os.environ, "HF_HOME": str(QWEN / "hf"), "TOKENIZERS_PARALLELISM": "false"}
         log = open(LOG, "a", encoding="utf-8")
-        self.proc = subprocess.Popen([str(PYTHON), str(skript), MODELL_KLON, MODELL_ENTWURF], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        self.proc = subprocess.Popen([str(PYTHON), str(skript), self.modell, MODELL_ENTWURF], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=log, text=True, env=env, bufsize=1)
         beginn, stopp = time.time(), threading.Event()
 
         def zeigen():
             while not stopp.wait(10):
-                fortschritt(f"Sprechmodell Qwen3-TTS wird geladen … {ordner_bytes(QWEN / 'hf') / 1e9:.1f} GB, {int(time.time() - beginn)} s")
+                fortschritt(f"Sprechmodell {self.name} wird geladen … {ordner_bytes(QWEN / 'hf') / 1e9:.1f} GB, {int(time.time() - beginn)} s")
         threading.Thread(target=zeigen, daemon=True).start()
         try:
             erste = antwort_lesen(self.proc.stdout)
@@ -180,7 +192,7 @@ class QwenSprecher:
             stopp.set()
         if not erste or not erste.get("bereit"):
             self.stoppen()
-            raise SprecherFehler("Sprecher Qwen3-TTS startet nicht: " + ((erste or {}).get("fehler") or _log_ende(600)))
+            raise SprecherFehler(f"Sprecher {self.name} startet nicht: " + ((erste or {}).get("fehler") or _log_ende(600)))
 
     def _auftrag(self, auftrag: dict) -> dict:
         self.proc.stdin.write(json.dumps(auftrag) + "\n"); self.proc.stdin.flush()

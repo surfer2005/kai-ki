@@ -30,6 +30,37 @@ ab 0.1.22 auch von **E-Mail-Postfächern** (iCloud, web.de, Outlook.com/Live, an
 Quelle liegt im KAI-Repo unter `edge/kai-ki/` und wird hierher gespiegelt. Release: Version in `kai_ki/__init__.py`
 anheben, Tag `vX.Y.Z` pushen → GitHub baut die App (macOS arm64) und legt das Release an.
 
+## Schnelleres Vorlesen (0.1.36)
+
+Peter 2026-12-07: Vorlesen darf eine schnellere Variante bekommen, Vertonen bleibt unverändert.
+
+- **Neues Modell** unter Einstellungen → Allgemein → „Modelle auf diesem Mac“, Gruppe *Vorlesen*: **„Qwen3-TTS schnell (Vorlesen)“** =
+  `mlx-community/Qwen3-TTS-12Hz-0.6B-Base-8bit` (Qwen3-TTS 0.6B, 8 bit, Apache 2.0, gut 2 GB). Geladen wird es wie jedes Modell NUR dort
+  (Hintergrund, „Anhalten“ möglich) und es lässt sich jederzeit entfernen.
+- **Gleicher Klang so weit wie möglich:** die schnelle Variante ist dasselbe Basismodell in klein und bildet **denselben Referenzsatz der
+  Männerstimme** nach wie das große Modell (`eingebaut-maennlich-1.wav`, einmal mit dem Stimmentwurf erzeugt) — keine neue Stimme.
+  4 bit bewusst nicht (bei TTS hörbar schlechter).
+- **Wer spricht:** Vorlesen (Chat, Heimnetz, KI-Chat in KAI) → die schnelle Variante, **solange sie auf dem Mac liegt**, sonst wie bisher
+  Qwen3-TTS (1.7B). **Vertonen** (Erklärvideos, Hörprobe) → immer Qwen3-TTS 1.7B, unverändert (gleiches Modell, gleiche Stimme, gleiche
+  Einstellungen, gleicher Dienst). Zwei getrennte Sprecher-Prozesse (`QwenSprecher(modell=…)`), je mit eigener Sperre.
+- **„Stimme geladen halten“** gilt für das Vorlesemodell (an = schnelle Variante geladen und behalten, bzw. Qwen3-TTS, solange sie fehlt).
+  Das Vertonungsmodell lädt sich nur bei Bedarf und ist danach wieder frei: 15 Minuten nach dem letzten Vertonungsauftrag, auf einem Mac mit
+  höchstens 16 GB (und schneller Variante) schon nach 5 Minuten (`FREIGABE_KLEIN_S`). So liegen auf dem MacBook Air nie Antwortmodell,
+  Whisper, Vorlese- UND Vertonungsmodell dauerhaft gleichzeitig im Speicher. Wird die schnelle Variante geladen bzw. entfernt, schaltet die
+  App sofort um (`SprecherWahl.modelle_geaendert`).
+- **Schnittstelle zu KAI (KAI ab 94f257cc):** `hallo` meldet in `info.aufgaben` zusätzlich `vorlesen` und `vertonen` — beide aus dem EINEN
+  Schalter „Vorlesen / Vertonen“ (der Klick-Dummy sieht keine getrennten Schalter vor); ob Vorlesen wirklich geht, sagt weiter `stimme_an`.
+  `auftrag` schickt `zwecke` mit: `vertonen` immer, `vorlesen` nur mit „Stimme geladen halten“ an — Vorlese-Stücke gehen so nur an einen
+  Mac mit geladener Stimme. KAI liest Antworten **satzweise** vor (erstes Stück = erster Satz, Vorlesen vor Vertonen); die App holt die
+  Stücke nacheinander mit dem warm gehaltenen Vorlesemodell und meldet sich dazwischen nicht zusätzlich bei KAI (nur, wenn sie „lädt“
+  gemeldet hatte).
+- Tempo: keine veröffentlichte Messung 0.6B gegen 1.7B auf Apple-Chips gefunden. Grundlage: Qwen3-TTS erzeugt die Sprache Schritt für
+  Schritt, jeder Schritt liest die Gewichte des Sprachmodells — 0.6B in 8 bit sind gut ein Viertel der Bytes von 1.7B in bf16. Gemessen
+  bisher nur das große Modell (MacBook Air M3, 16 GB: rund 0,1 s je Zeichen, 691 Aufträge). In der Aktivität steht je Auftrag die Dauer.
+- Prüfungen: `tests/test_sprecher_wahl.py` (wer spricht je Zweck, „Stimme geladen halten“ fürs Vorlesemodell, Freigabe 5/15 Minuten,
+  Laden/Entfernen der schnellen Variante, `fehlt` je Zweck, `zwecke`, kein zusätzliches `hallo` je Satz), `tests/test_heimnetz_fenster.py`
+  (`kai_zusatz` mit `vorlesen`/`vertonen`).
+
 ## Einstellungen nach Bereichen (0.1.35)
 
 Peter 2026-12-05, Klick-Dummy „KAI KI“ Version 8 (Reiter „Einstellungen“ und „Festlegungen“). Die Seite **Einstellungen** hat vier

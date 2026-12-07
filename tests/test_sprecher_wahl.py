@@ -67,7 +67,8 @@ class Uhr:
 
 
 def wahl(monkeypatch, tmp_path, cfg=None, ram=16):
-    monkeypatch.setattr(sprecher_wahl, "fehlt", lambda: [])
+    monkeypatch.setattr(sprecher_wahl, "fehlt", lambda *a: [])
+    monkeypatch.setattr(sprecher_wahl, "schnell_da", lambda: False)
     monkeypatch.setattr(sprecher_qwen, "LOG", tmp_path / "sprecher-qwen.log")
     uhr = Uhr()
     w = SprecherWahl(cfg if cfg is not None else {}, ram_gb=ram, uhr=uhr)
@@ -166,7 +167,7 @@ def test_aus_waehrend_gesprochen_wird_gleich_danach_frei(monkeypatch, tmp_path):
 
 def test_vorladen_ohne_modell_laedt_nichts(monkeypatch, tmp_path):
     w, q, _uhr = wahl(monkeypatch, tmp_path, {"vorlesen_vorladen": True})
-    monkeypatch.setattr(sprecher_wahl, "fehlt", lambda: ["qwen-klon"])
+    monkeypatch.setattr(sprecher_wahl, "fehlt", lambda *a: ["qwen-klon"])
     assert not w.vorladen() and not q.bereit()
 
 
@@ -274,7 +275,7 @@ def test_arbeiter_holt_nur_eingeschaltete_aufgaben_und_meldet_die_schalter():
     import time
     from kai_ki import arbeiter as ar
 
-    hallos, abgeholt = [], []
+    hallos, abgeholt, zwecke_gesehen = [], [], []
     schalter = {"aufgaben": {"lesen": True, "chat": False, "hoeren": True, "sprechen": False}, "stimme_an": False}
 
     class KaiAttrappe:
@@ -283,8 +284,8 @@ def test_arbeiter_holt_nur_eingeschaltete_aufgaben_und_meldet_die_schalter():
         def hallo(self, modell, zustand=None, fortschritt=None, prozent=None, zusatz=None):
             hallos.append((zustand, zusatz)); return {}
 
-        def auftrag(self, warten_ms=20000, arten=ar.ARTEN):
-            abgeholt.append(tuple(arten)); time.sleep(0.02); return None
+        def auftrag(self, warten_ms=20000, arten=ar.ARTEN, zwecke=None):
+            abgeholt.append(tuple(arten)); zwecke_gesehen.append(zwecke); time.sleep(0.02); return None
 
     class EngineAttrappe:
         modell_key = next(iter(ar.MODELLE)); plaetze = 1
@@ -297,6 +298,7 @@ def test_arbeiter_holt_nur_eingeschaltete_aufgaben_und_meldet_die_schalter():
     a.start(); time.sleep(0.3)
     assert abgeholt and set(abgeholt) == {("lesen", "hoeren")}
     assert hallos[-1][0] == "bereit" and hallos[-1][1] == schalter
+    assert set(zwecke_gesehen) == {None}                               # Sprechen aus → keine Zwecke mitgeschickt
     for k in schalter["aufgaben"]:
         schalter["aufgaben"][k] = False
     time.sleep(0.4); n = len(abgeholt); time.sleep(0.4)
@@ -305,3 +307,123 @@ def test_arbeiter_holt_nur_eingeschaltete_aufgaben_und_meldet_die_schalter():
     a.hallo_jetzt()                                                    # nach dem Umschalten sofort an KAI
     assert hallos[-1][0] == "ruht"
     a.halt.set()
+
+
+# ---------- 0.1.36: schnelle Vorlese-Variante (Peter 2026-12-07) ----------
+def wahl_schnell(monkeypatch, tmp_path, cfg=None, ram=16, da=True):
+    """Wie `wahl`, dazu eine zweite Attrappe für „Qwen3-TTS schnell (Vorlesen)“; `da` = liegt sie auf dem Mac."""
+    w, gross, uhr = wahl(monkeypatch, tmp_path, cfg, ram)
+    stand = {"da": da}
+    monkeypatch.setattr(sprecher_wahl, "schnell_da", lambda: stand["da"])
+    schnell = QwenAttrappe(); w._schnell = schnell
+    return w, gross, schnell, uhr, stand
+
+
+def test_schnell_liest_vor_vertonen_bleibt_beim_grossen_modell(monkeypatch, tmp_path):
+    w, gross, schnell, _uhr, _st = wahl_schnell(monkeypatch, tmp_path, {"vorlesen_vorladen": True})
+    w.sprechen("Antwort", zweck="vorlesen")
+    w.sprechen("Erklärvideo-Satz", zweck="vertonen")
+    w.sprechen("ohne Zweck")                                              # = vertonen
+    assert [a["text"] for a in schnell.aufrufe] == ["Antwort"]
+    assert [a["text"] for a in gross.aufrufe] == ["Erklärvideo-Satz", "ohne Zweck"]
+    assert all(a["eingebaut"] == "maennlich" and a["stimme_pfad"] is None for a in schnell.aufrufe + gross.aufrufe)  # gleiche Stimme
+    assert w.vorlese_name() == sprecher_wahl.SCHNELL_NAME == "Qwen3-TTS schnell (Vorlesen)"
+
+
+def test_ohne_schnell_liest_die_heutige_stimme(monkeypatch, tmp_path):
+    w, gross, schnell, _uhr, _st = wahl_schnell(monkeypatch, tmp_path, {"vorlesen_vorladen": True}, da=False)
+    w.sprechen("Antwort", zweck="vorlesen")
+    assert not schnell.aufrufe and [a["text"] for a in gross.aufrufe] == ["Antwort"] and w.vorlese_name() == "Qwen3-TTS"
+
+
+def test_geladen_halten_gilt_fuer_das_vorlesemodell(monkeypatch, tmp_path):
+    """An: das Vorlesemodell (schnell) wird geladen und bleibt; das große Modell lädt nur fürs Vertonen und ist danach wieder frei —
+    auf einem 16-GB-Mac nach 5 Minuten, sonst nach 15. Nie liegen beide dauerhaft im Speicher."""
+    w, gross, schnell, uhr, _st = wahl_schnell(monkeypatch, tmp_path, {"vorlesen_vorladen": True}, ram=16)
+    assert w.vorladen() and schnell.bereit() and not gross.bereit() and w.zustand() == "geladen"
+    w.sprechen("Satz", zweck="vertonen"); assert gross.bereit() and schnell.bereit()
+    assert w.freigabe_s == sprecher_wahl.FREIGABE_KLEIN_S == 300
+    uhr.t += 299
+    assert not w.frei_geben_wenn_ruhig() and gross.bereit()
+    uhr.t += 2
+    assert w.frei_geben_wenn_ruhig() and not gross.bereit() and schnell.bereit()   # Vorlesemodell bleibt
+    uhr.t += 10 * FREIGABE_S
+    assert not w.frei_geben_wenn_ruhig() and schnell.bereit()
+    # großer Mac: 15 Minuten
+    w2, gross2, _s2, uhr2, _st2 = wahl_schnell(monkeypatch, tmp_path, {"vorlesen_vorladen": True}, ram=64)
+    w2.sprechen("Satz", zweck="vertonen"); uhr2.t += FREIGABE_S - 1
+    assert w2.freigabe_s == FREIGABE_S and not w2.frei_geben_wenn_ruhig() and gross2.bereit()
+
+
+def test_aus_gibt_das_vorlesemodell_sofort_frei(monkeypatch, tmp_path):
+    w, gross, schnell, _uhr, _st = wahl_schnell(monkeypatch, tmp_path, {"vorlesen_vorladen": True})
+    w.vorladen(); w.sprechen("Satz", zweck="vertonen")
+    w.cfg["vorlesen_vorladen"] = False
+    assert w.ausschalten() and not schnell.bereit() and gross.bereit()             # Vertonung lief gerade → großes bleibt
+    with pytest.raises(sprecher_wahl.SprecherFehler, match="ausgeschaltet"):
+        w.sprechen("Antwort", zweck="vorlesen")
+    assert not schnell.aufrufe
+
+
+def test_schnell_geladen_oder_entfernt(monkeypatch, tmp_path):
+    """Nach dem Laden der schnellen Variante liest sie vor (vorgeladen, wenn „Stimme geladen halten“ an) und das große Modell wird —
+    weil es nur noch vertont — nach der Frist frei. Wird sie entfernt, endet ihr Dienst und das große Modell liest wieder vor."""
+    w, gross, schnell, uhr, st = wahl_schnell(monkeypatch, tmp_path, {"vorlesen_vorladen": True}, da=False)
+    w.vorladen(); assert gross.bereit() and not schnell.bereit()
+    uhr.t += 10 * FREIGABE_S
+    assert not w.frei_geben_wenn_ruhig() and gross.bereit()                       # großes = Vorlesemodell → gehalten
+    st["da"] = True
+    w.modelle_geaendert()
+    import time as _t
+    for _ in range(50):
+        if schnell.bereit():
+            break
+        _t.sleep(0.02)
+    assert schnell.bereit()
+    assert w.frei_geben_wenn_ruhig() and not gross.bereit()                       # großes nur noch fürs Vertonen → frei
+    st["da"] = False
+    w.modelle_geaendert()
+    for _ in range(50):
+        if gross.bereit():
+            break
+        _t.sleep(0.02)
+    assert not schnell.bereit() and gross.bereit()
+
+
+def test_fehlt_je_zweck(monkeypatch, tmp_path):
+    from kai_ki import modelle
+    monkeypatch.setattr(sprecher_qwen, "STIMMEN", tmp_path)
+    (tmp_path / f"eingebaut-maennlich-{sprecher_qwen.STAND}.wav").write_bytes(b"RIFF")
+    da = {"qwen-schnell"}
+    monkeypatch.setattr(modelle, "auf_dem_mac", lambda mid: mid in da)
+    assert sprecher_wahl.fehlt("vorlesen") == [] and sprecher_wahl.fehlt("vertonen") == ["qwen-klon"]
+    da.clear()
+    assert sprecher_wahl.fehlt("vorlesen") == ["qwen-klon"]                       # ohne schnell: heutige Stimme
+    from kai_ki import sprecher_qwen as q
+    assert q.MODELL_SCHNELL == "mlx-community/Qwen3-TTS-12Hz-0.6B-Base-8bit" and q.MODELL_KLON.endswith("1.7B-Base-bf16")
+    assert modelle.qwen_repo("qwen-schnell") == q.MODELL_SCHNELL and modelle.qwen_repo("qwen-klon") == q.MODELL_KLON
+
+
+def test_arbeiter_zwecke_und_kein_hallo_je_satz():
+    from kai_ki import arbeiter as ar
+    assert ar.zwecke_an({"aufgaben": {"sprechen": True}, "stimme_an": True}) == ("vorlesen", "vertonen")
+    assert ar.zwecke_an({"aufgaben": {"sprechen": True}, "stimme_an": False}) == ("vertonen",)
+    assert ar.zwecke_an({"aufgaben": {"vorlesen": False, "vertonen": False}, "stimme_an": True}) == ()
+
+    class KaiAttrappe:
+        def __init__(self):
+            self.ergebnisse = []
+
+        def ergebnis(self, i, **kw):
+            self.ergebnisse.append((i, kw))
+
+    class HoererAttrappe:
+        def stoppen(self):
+            pass
+    hallo = []
+    a = ar.Arbeiter(KaiAttrappe(), engine=None, sprecher=Attrappe(), hoerer=HoererAttrappe(),
+                    einstellung=lambda: {"aufgaben": {"sprechen": True}, "stimme_an": True})
+    a.melden_kai = lambda *x, **k: hallo.append(x)
+    for i in range(3):                                   # satzweise: drei Stücke, keine zusätzliche Meldung an KAI
+        a.sprechen({"id": i, "text": f"Satz {i}.", "zweck": "vorlesen"})
+    assert len(a.kai.ergebnisse) == 3 and not hallo

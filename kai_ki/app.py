@@ -29,7 +29,7 @@ from .heimnetz import HeimnetzDienst
 from .heimnetzfenster import HeimnetzGruppe, Schalter, plakette
 from .aktivitaet import aufgabe_text
 from .aussehen import farbe
-from .sprecher_wahl import STIMME_NAME, SprecherWahl, braucht as stimme_braucht, vorladen_an
+from .sprecher_wahl import STIMME_NAME, SprecherWahl, braucht as stimme_braucht, schnell_da, vorladen_an
 
 STATUS_TEXT = {"aus": "angehalten", "ruht": "alle Aufgaben aus — nimmt keine Aufträge an", "startet": "Modell wird geladen …",
                "bereit": "bereit – wartet auf Aufträge",
@@ -230,9 +230,12 @@ AUFGABEN = [("lesen", "Lieferscheine lesen"), ("chat", "KI-Chat beantworten"), (
 VERTONUNG_HINWEIS = ("Darüber läuft auch die <b>Vertonung der Erklärvideos</b> aus KAI. Vertonen lädt die Stimme bei Bedarf selbst, unabhängig "
                      "von „Stimme geladen halten“. Ist die Aufgabe hier aus, kann KAI über diesen Mac nichts vorlesen und keine Filme vertonen.")
 STIMME_HINWEIS = ("Der Schalter gilt nur fürs <b>Vorlesen von Antworten</b> (Chat, Heimnetz, KI-Chat in KAI). Auf einem neu eingerichteten "
-                  "Mac ist er aus und wird ausdrücklich eingeschaltet.<br><b>Vertonen</b> (Erklärvideos, Hörprobe) läuft immer: Die App lädt "
-                  "die Stimme dann selbst — beim ersten Satz dauert das gut eine Minute, das merkt niemand, weil im Hintergrund vertont wird. "
-                  "Ist der Schalter aus, wird der Speicher 15 Minuten nach dem letzten Vertonungsauftrag wieder frei.")
+                  "Mac ist er aus und wird ausdrücklich eingeschaltet. Liegt unten „Qwen3-TTS schnell (Vorlesen)“ auf dem Mac, liest diese "
+                  "schnellere Variante vor (gleiche Männerstimme, etwa 2 GB im Arbeitsspeicher) — sonst Qwen3-TTS.<br><b>Vertonen</b> "
+                  "(Erklärvideos, Hörprobe) läuft immer mit Qwen3-TTS: Die App lädt es dann selbst — beim ersten Satz dauert das gut eine "
+                  "Minute, das merkt niemand, weil im Hintergrund vertont wird. Danach wird der Speicher 15 Minuten (Mac mit 16 GB und "
+                  "schneller Variante: 5 Minuten) nach dem letzten Vertonungsauftrag wieder frei — es sei denn, Qwen3-TTS liest auch vor "
+                  "und der Schalter ist an.")
 
 
 class StimmeGruppe(QGroupBox):
@@ -273,7 +276,9 @@ class StimmeGruppe(QGroupBox):
         an = vorladen_an(self.f.cfg)
         if self.schalter.isChecked() != an:
             self.schalter.blockSignals(True); self.schalter.setChecked(an); self.schalter.blockSignals(False)
-        self.text.setText("An: die Stimme ist geladen und bleibt im Arbeitsspeicher (etwa 4 GB) — Vorlesen kommt sofort." if an else
+        groesse = "etwa 2 GB" if schnell_da() else "etwa 4 GB"
+        self.text.setText(f"An: die Stimme zum Vorlesen ({self.f.sprecher_holen().vorlese_name()}) ist geladen und bleibt im Arbeitsspeicher "
+                          f"({groesse}) — Vorlesen kommt sofort." if an else
                           "Aus: die Stimme ist nicht geladen, der Speicher ist frei. Vorlesen von Antworten geht nicht — im Chat, im Heimnetz "
                           "und im KI-Chat in KAI erscheint sofort „Die Stimme ist ausgeschaltet“. Vertonen geht trotzdem.")
         sp = self.f.sprecher_holen()
@@ -283,11 +288,11 @@ class StimmeGruppe(QGroupBox):
             if not getattr(self, "_folgt", False):                  # Stand verfolgen, bis geladen (nur ein Zeitgeber)
                 self._folgt = True
                 QTimer.singleShot(2000, lambda: (setattr(self, "_folgt", False), self.zeichnen()))
-        elif z == "geladen":
-            if an:
-                plakette(self.zustand, "geladen · bereit", "gruen")
-            else:
-                plakette(self.zustand, "für die Vertonung geladen · frei 15 Minuten nach dem letzten Auftrag", "blau")
+        elif z == "geladen" and an:
+            plakette(self.zustand, f"geladen · bereit ({sp.vorlese_name()})", "gruen")
+        elif z in ("geladen", "vertonung"):
+            plakette(self.zustand, f"für die Vertonung geladen · frei {sp.freigabe_s // 60} Minuten nach dem letzten Auftrag"
+                     + (" · Vorlesemodell wird geladen" if an and z == "vertonung" else ""), "blau")
         elif z == "fehlt":
             plakette(self.zustand, "liegt nicht auf dem Mac — Qwen3-TTS unten laden", "rot")
         else:
@@ -396,6 +401,7 @@ class Fenster(QMainWindow):
         gm = QGroupBox("Modelle auf diesem Mac"); vm = QVBoxLayout(gm)
         self.modellliste = ModellListe(self.lader, self.benutzt_von, self.ram)
         self.modellliste.veraendert.connect(self.auswahlen_fuellen)
+        self.modellliste.veraendert.connect(lambda: self.sprecher_holen().modelle_geaendert())   # schnelle Vorlese-Variante geladen/entfernt
         vm.addWidget(self.modellliste); v_allg.addWidget(gm); self.modelle_karte = gm
         v_allg.addStretch()
         self.lader.fertig.connect(self.geladen)
@@ -504,8 +510,9 @@ class Fenster(QMainWindow):
         if self._chat_engine:
             dazu(self._chat_engine.modell_name, "Chat auf diesem Mac", self._chat_engine.proc)
         sp = getattr(self, "_sprecher", None)
-        if sp and getattr(sp, "_qwen", None):
-            dazu("Qwen3-TTS", "Vorlesen / Vertonen (feste Stimme)", getattr(sp._qwen, "proc", None))
+        if sp:
+            for name, rolle, proc in sp.im_speicher():
+                dazu(name, rolle, proc)
         h = getattr(self, "_hoerer", None)
         if h:
             dazu("Whisper", "Hören (Mikrofon, Stimmprobe)", getattr(h, "proc", None))
@@ -563,8 +570,11 @@ class Fenster(QMainWindow):
         return {k: a.get(k, True) is not False for k, _n in AUFGABEN}
 
     def kai_zusatz(self) -> dict:
-        """Was jede Verbindung mit „hallo“ an KAI meldet: welche Aufgaben dieser Mac übernimmt und ob die Stimme an ist."""
-        return {"aufgaben": self.aufgaben(), "stimme_an": vorladen_an(self.cfg)}
+        """Was jede Verbindung mit „hallo“ an KAI meldet: welche Aufgaben dieser Mac übernimmt und ob die Stimme an ist. Ab 0.1.36 je
+        Zweck: `vorlesen` und `vertonen` — beide aus dem einen Schalter „Vorlesen / Vertonen“ (der Klick-Dummy sieht keine getrennten
+        Schalter vor); ob Vorlesen wirklich geht, sagt weiter `stimme_an` („Stimme geladen halten“), dann meldet KAI „Stimme ausgeschaltet“."""
+        a = self.aufgaben()
+        return {"aufgaben": {**a, "vorlesen": a["sprechen"], "vertonen": a["sprechen"]}, "stimme_an": vorladen_an(self.cfg)}
 
     def kai_melden(self) -> None:
         """Nach dem Umschalten sofort an alle Verbindungen melden (nicht erst nach 30 s) — im Hintergrund."""
@@ -712,7 +722,7 @@ class Fenster(QMainWindow):
             if getattr(self, "heimnetz", None) and self.heimnetz.e["an"]:
                 wer.append("Heimnetz")
         if mid in stimme_braucht():                    # feste Stimme: KAI, Chat und Heimnetz (Chatterbox wird nicht mehr benutzt)
-            wer.append("Vorlesen" if mid == "qwen-klon" else "Vorlesen (Stimme einmal erzeugen)")
+            wer.append(("Vertonen" if schnell_da() else "Vorlesen / Vertonen") if mid == "qwen-klon" else "Vorlesen (Stimme einmal erzeugen)")
         if mid == "whisper":
             wer.append("Mikrofon")
         return wer
@@ -888,7 +898,7 @@ class Fenster(QMainWindow):
 
     def anhalten(self):
         # KAI sofort sagen, dass dieser Mac nichts mehr übernimmt (sonst erst nach 3 Minuten ohne Lebenszeichen)
-        aus = {"aufgaben": {k: False for k, _n in AUFGABEN}, "stimme_an": vorladen_an(self.cfg)}
+        aus = {"aufgaben": {**{k: False for k, _n in AUFGABEN}, "vorlesen": False, "vertonen": False}, "stimme_an": vorladen_an(self.cfg)}
         for a in self.ablaeufe:
             name = MODELLE.get(self.engine.modell_key, {}).get("name", "") if self.engine else ""
 

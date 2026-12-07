@@ -77,7 +77,7 @@ class Kai:
     def hallo(self, modell: str, zustand: str | None = None, fortschritt: str | None = None, prozent: int | None = None,
               zusatz: dict | None = None) -> dict:
         """Lebenszeichen; zustand laedt|bereit|ruht|aus|fehler + Fortschritt erscheinen in KAI in der Gerätezeile. `zusatz` (0.1.35):
-        {aufgaben: {lesen, chat, hoeren, sprechen}, stimme_an} — welche Aufgaben dieser Mac für KAI übernimmt (Einstellungen → KAI)
+        {aufgaben: {lesen, chat, hoeren, sprechen, vorlesen, vertonen}, stimme_an} — welche Aufgaben dieser Mac für KAI übernimmt (Einstellungen → KAI)
         und ob „Stimme geladen halten“ an ist. KAI sagt damit sofort, wenn gerade kein KI-Gerät eine Aufgabe übernimmt."""
         info = {**geraete_info(), "zustand": zustand, "fortschritt": fortschritt, "prozent": prozent, **(zusatz or {})}
         r = self._post("hallo", {"version": __version__, "modell": modell, "info": info})
@@ -85,8 +85,13 @@ class Kai:
             self.offen = r["offen"]
         return r
 
-    def auftrag(self, warten_ms: int = 20000, arten: tuple = ("lesen", "sprechen", "chat", "hoeren")) -> dict | None:
-        r = self._post("auftrag", {"warten_ms": warten_ms, "arten": list(arten)}, timeout=warten_ms / 1000 + 30)
+    def auftrag(self, warten_ms: int = 20000, arten: tuple = ("lesen", "sprechen", "chat", "hoeren"), zwecke: tuple | None = None) -> dict | None:
+        """`zwecke` (0.1.36): welche Sprechaufträge dieser Mac nimmt ('vorlesen', 'vertonen') — KAI gibt Vorlesen dann nur an einen Mac, auf
+        dem die Stimme geladen ist. Ältere KAI ignorieren die Angabe."""
+        daten = {"warten_ms": warten_ms, "arten": list(arten)}
+        if zwecke is not None:
+            daten["zwecke"] = list(zwecke)
+        r = self._post("auftrag", daten, timeout=warten_ms / 1000 + 30)
         return r if r.get("id") else None
 
     def training(self, pruefen: bool = False, routing_je: int = 10) -> dict:

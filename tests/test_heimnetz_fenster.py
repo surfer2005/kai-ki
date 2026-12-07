@@ -109,7 +109,8 @@ def test_reiter_kai_aufgaben_schalter(bauen, monkeypatch):
     from kai_ki import einstellungen
     assert einstellungen.laden()["kai_aufgaben"]["lesen"] is False and gemeldet[-1]["lesen"] is False
     assert f.aufgaben_stand["lesen"].text() == "aus · nimmt keine Aufträge an"
-    assert f.kai_zusatz() == {"aufgaben": {"lesen": False, "chat": True, "hoeren": True, "sprechen": True}, "stimme_an": False}
+    assert f.kai_zusatz() == {"aufgaben": {"lesen": False, "chat": True, "hoeren": True, "sprechen": True, "vorlesen": True, "vertonen": True},
+                              "stimme_an": False}
     # Stimme an → „Vorlesen: Stimme ausgeschaltet“ verschwindet, stimme_an geht mit
     monkeypatch.setattr(f.sprecher_holen(), "vorladen_im_hintergrund", lambda *a, **k: None)
     f.stimme.schalter.click(); bauen.app.processEvents()
@@ -137,12 +138,13 @@ def test_stimme_fest_und_vorgabe_aus_auch_auf_grossen_macs(bauen):
     assert not v.schalter.isChecked() and v.schalter.accessibleName() == "Stimme geladen halten"         # Vorgabe aus — auch mit 64 GB
     assert "Aus:" in v.text.text() and "Vertonen geht trotzdem" in v.text.text()
     assert "liegt nicht auf dem Mac" in v.zustand.text() and v.zustand.property("art") == "rot"       # Qwen3-TTS fehlt (hier)
-    assert "15 Minuten nach dem letzten Vertonungsauftrag" in v.hinweis.text()
+    assert "15 Minuten" in v.hinweis.text() and "nach dem letzten Vertonungsauftrag" in v.hinweis.text()
+    assert "Qwen3-TTS schnell (Vorlesen)" in v.hinweis.text()
     v.schalter.click(); bauen.app.processEvents()
     from kai_ki import einstellungen
     assert einstellungen.laden()["vorlesen_vorladen"] is True and "An:" in v.text.text()
     # „Benutzt von“: Qwen3-TTS vom Vorlesen, Chatterbox von niemandem
-    assert f.benutzt_von("qwen-klon") == ["Vorlesen"] and f.benutzt_von("chatterbox") == []
+    assert f.benutzt_von("qwen-klon") == ["Vorlesen / Vertonen"] and f.benutzt_von("chatterbox") == []
     assert not hasattr(f, "sprecher_wahl") and not hasattr(f, "stimme_wahl") and not hasattr(f, "vorlesen")
     g = bauen(ram=16, cfg={"vorlesen_vorladen": True})                   # schon gemerkt (auch aus 0.1.34) → bleibt
     assert g.stimme.schalter.isChecked()
