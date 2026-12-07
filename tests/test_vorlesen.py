@@ -44,13 +44,13 @@ def test_naechster_satz_wird_berechnet_waehrend_der_vorige_spielt():
             ereignisse.append((round(time.monotonic(), 3), x))
 
     def erzeugen(text, messung):
-        notiz(f"rechne {text}"); time.sleep(0.15); notiz(f"fertig {text}")
+        notiz(f"rechne {text}"); time.sleep(0.2); notiz(f"fertig {text}")
         if text == "A":
             messung["laden_s"] = 2.0
         return text.encode()
 
     def abspielen(wav):
-        notiz(f"spielt {wav.decode()}"); time.sleep(0.3); notiz(f"aus {wav.decode()}")
+        notiz(f"spielt {wav.decode()}"); time.sleep(0.5); notiz(f"aus {wav.decode()}")
 
     r = satzweise(["A", "B", "C"], erzeugen, abspielen)
     folge = [x for _t, x in ereignisse]
@@ -58,8 +58,8 @@ def test_naechster_satz_wird_berechnet_waehrend_der_vorige_spielt():
     # B wird schon berechnet, während A spielt (nicht erst danach)
     assert folge.index("rechne B") < folge.index("aus A") and folge.index("rechne C") < folge.index("aus B")
     assert [x for x in folge if x.startswith("spielt")] == ["spielt A", "spielt B", "spielt C"]
-    # erster Ton nach dem ersten Stück, nicht nach allen; gesamt deutlich weniger als nacheinander (3 × 0,15 + 3 × 0,3)
-    assert r["erster_ton_s"] < 0.3 and r["dauer_s"] < 1.3
+    # erster Ton nach dem ersten Stück, nicht nach allen (3 × 0,2); gesamt weniger als nacheinander (3 × 0,2 + 3 × 0,5 = 2,1) — Grenzen mit Luft für langsame Bau-Rechner
+    assert r["erster_ton_s"] < 0.5 and r["dauer_s"] < 2.0
 
 
 def test_anhalten_verwirft_den_rest():
