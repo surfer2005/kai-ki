@@ -59,9 +59,10 @@ def _texte(w) -> str:
 def test_einstellungen_in_vier_reitern(bauen):
     f = bauen(ram=16)
     r = f.einst_reiter
-    assert [r.tabText(i) for i in range(r.count())] == ["KAI", "Chat", "Heimnetz", "Allgemein"] and r.documentMode()
+    assert [r.tabText(i) for i in range(r.count())] == ["Allgemein", "KAI", "Chat", "Heimnetz"] and r.documentMode()   # 0.1.37
+    assert r.currentIndex() == 0                                         # Allgemein beim Öffnen
     # jede Einstellung genau einmal — und an ihrem Platz
-    kai, chat, heim, allg = (r.widget(i) for i in range(4))
+    allg, kai, chat, heim = (r.widget(i) for i in range(4))
     assert f.modell.window() is f and kai.isAncestorOf(f.modell) and kai.isAncestorOf(f.alles_knopf) and kai.isAncestorOf(f.verb_gruppe)
     assert chat.isAncestorOf(f.chat.modell_wahl) and chat.isAncestorOf(f.chat_vorlesen_schalter) and chat.isAncestorOf(f.chat_mikro_schalter)
     assert heim.isAncestorOf(f.heimnetz_karte)
@@ -86,11 +87,12 @@ def test_reiter_kai_aufgaben_schalter(bauen, monkeypatch):
     from datetime import datetime
     f = bauen(ram=16)
     f.einst_reiter.setCurrentIndex(f.einst_index["kai"]); bauen.app.processEvents()
-    assert list(f.aufgaben_schalter) == ["lesen", "chat", "hoeren", "sprechen"]
+    # 0.1.37 (Peter 07.12.): zwei Schalter „Vorlesen“ und „Vertonen“ statt „Vorlesen / Vertonen“, Vertonen auf einem neuen Mac an
+    assert list(f.aufgaben_schalter) == ["lesen", "chat", "hoeren", "vorlesen", "vertonen"]
     assert [s.accessibleName() for s in f.aufgaben_schalter.values()] == ["Lieferscheine lesen", "KI-Chat beantworten", "Mikrofon (Sprache erkennen)",
-                                                                  "Vorlesen / Vertonen"]
+                                                                  "Vorlesen", "Vertonen"]
     assert all(s.isChecked() for s in f.aufgaben_schalter.values())
-    assert "Vertonung der Erklärvideos" in f.vertonung_hinweis.text()
+    assert "Vertonung der Erklärvideos" in f.vertonung_hinweis.text() and "KI-Chat in KAI" in f.vorlesen_hinweis.text()
     assert f.alles_knopf.text() in ("Alles starten", "Alles anhalten") and not hasattr(f, "start_knopf")
     # „heute n · zuletzt …“ aus der Aktivität (nur Aufträge aus KAI)
     jetzt = datetime.now()
@@ -99,9 +101,9 @@ def test_reiter_kai_aufgaben_schalter(bauen, monkeypatch):
     f.aufgaben_zeichnen()
     assert f.aufgaben_stand["lesen"].text() == f"heute 1 · zuletzt {jetzt:%H:%M}"
     assert f.aufgaben_stand["chat"].text() == "heute 0"
-    # Stimme aus (Vorgabe) → beim Vorlesen/Vertonen steht es dabei
-    s = f.aufgaben_stand["sprechen"].text()
-    assert "Vorlesen: Stimme ausgeschaltet" in s and "Vertonen läuft" in s
+    # Stimme aus (Vorgabe) → beim Vorlesen steht es dabei, beim Vertonen nicht
+    assert "Stimme ausgeschaltet" in f.aufgaben_stand["vorlesen"].text()
+    assert "Stimme ausgeschaltet" not in f.aufgaben_stand["vertonen"].text()
     # Schalter aus: gemerkt, an KAI gemeldet, Text „aus · nimmt keine Aufträge an“
     gemeldet = []
     monkeypatch.setattr(f, "kai_melden", lambda: gemeldet.append(dict(f.kai_zusatz()["aufgaben"])))
@@ -109,12 +111,21 @@ def test_reiter_kai_aufgaben_schalter(bauen, monkeypatch):
     from kai_ki import einstellungen
     assert einstellungen.laden()["kai_aufgaben"]["lesen"] is False and gemeldet[-1]["lesen"] is False
     assert f.aufgaben_stand["lesen"].text() == "aus · nimmt keine Aufträge an"
-    assert f.kai_zusatz() == {"aufgaben": {"lesen": False, "chat": True, "hoeren": True, "sprechen": True, "vorlesen": True, "vertonen": True},
+    assert f.kai_zusatz() == {"aufgaben": {"lesen": False, "chat": True, "hoeren": True, "vorlesen": True, "vertonen": True, "sprechen": True},
                               "stimme_an": False}
+    # Vorlesen und Vertonen getrennt: Vorlesen aus → KAI erfährt es, Vertonen bleibt; beide aus → auch `sprechen` aus (älteres KAI)
+    monkeypatch.setattr(f, "stimme_abgleichen", lambda: None)
+    f.aufgaben_schalter["vorlesen"].click(); bauen.app.processEvents()
+    z = f.kai_zusatz()["aufgaben"]
+    assert z["vorlesen"] is False and z["vertonen"] is True and z["sprechen"] is True and gemeldet[-1]["vorlesen"] is False
+    assert einstellungen.laden()["kai_aufgaben"]["vorlesen"] is False
+    f.aufgaben_schalter["vertonen"].click(); bauen.app.processEvents()
+    assert f.kai_zusatz()["aufgaben"]["sprechen"] is False and f.aufgaben_stand["vertonen"].text() == "aus · nimmt keine Aufträge an"
+    f.aufgaben_schalter["vorlesen"].click(); f.aufgaben_schalter["vertonen"].click(); bauen.app.processEvents()
     # Stimme an → „Vorlesen: Stimme ausgeschaltet“ verschwindet, stimme_an geht mit
     monkeypatch.setattr(f.sprecher_holen(), "vorladen_im_hintergrund", lambda *a, **k: None)
     f.stimme.schalter.click(); bauen.app.processEvents()
-    assert "Stimme ausgeschaltet" not in f.aufgaben_stand["sprechen"].text() and f.kai_zusatz()["stimme_an"] is True
+    assert "Stimme ausgeschaltet" not in f.aufgaben_stand["vorlesen"].text() and f.kai_zusatz()["stimme_an"] is True
     for w in (f.adresse, f.code, f.modell, f.speichern_knopf, f.alles_knopf, *f.aufgaben_schalter.values()):
         assert w.height() >= w.minimumSizeHint().height(), w
 

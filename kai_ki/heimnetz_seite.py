@@ -1,7 +1,8 @@
 """Die Chat-Seite im Browser (Chat im Heimnetz, ab 0.1.34) — nach dem Klick-Dummy, Ansichten „Im Browser: Anmelden“ und „Im Browser:
-Chat“: Anmeldung (Benutzer + Kennwort, „angemeldet bleiben 30 Tage“), links die Gespräche mit „+ Gespräch“ und „Abmelden“, rechts
-das Gespräch (Frage als Sprechblase, Antwort beim Schreiben, darunter „Vorlesen“ — nur wenn in der App eingeschaltet — und die Dauer),
-oben rechts „Gespräch löschen“ mit eingebauter Rückfrage (0.1.35), unten das Eingabefeld. Mit HTTPS zusätzlich der Mikrofon-Knopf
+Chat“: Anmeldung (Benutzer + Kennwort, „angemeldet bleiben 30 Tage“), links „Chats“ mit „+ Chat“, „Chats suchen“ und je Chat rechts
+⋯ mit „Umbenennen“ und „Löschen“ (Rückfrage auf der Seite; 0.1.37 — wie in der App, ersetzt „Gespräch löschen“ oben) und „Abmelden“,
+rechts der Chat (Frage als Sprechblase, Antwort beim Schreiben, darunter „Vorlesen“ — nur wenn in der App eingeschaltet, Satz für Satz:
+der nächste Satz wird geholt, während der vorige spielt — und die Dauer), unten das Eingabefeld. Mit HTTPS zusätzlich der Mikrofon-Knopf
 (erkannt auf dem Mac). Am Handy klappt die Gesprächsliste ein.
 Eine Seite, alles eingebettet (kein Nachladen von außen; Content-Security-Policy mit Nonce). Farben = die von KAI aus aussehen.py,
 hell und dunkel nach dem Gerät."""
@@ -53,9 +54,25 @@ input[type=checkbox]{accent-color:var(--primaer);width:16px;height:16px}
 .liste .marke{font-size:15px;font-weight:700;padding:0 10px 10px}
 .liste .knopf.prim{width:100%;margin-bottom:10px}
 .eintraege{overflow-y:auto;flex:1;min-height:0}
-.eintrag{display:block;width:100%;text-align:left;border:0;background:none;padding:7px 10px;border-radius:8px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.eintrag:hover{background:var(--flaeche2)}
-.eintrag.an{background:var(--flaeche3);font-weight:600}
+.liste .kopfzeile{display:flex;align-items:center;justify-content:space-between;padding:2px 4px 6px 10px}
+.liste .kopfzeile .klein{font-weight:600;text-transform:none}
+.liste .kopfzeile .knopf{width:auto;margin:0;padding:4px 10px}
+.suche{width:100%;border:1px solid var(--linie-stark);border-radius:8px;padding:6px 10px;background:var(--flaeche);color:var(--text);font:inherit;margin:0 0 8px}
+.suche:focus{outline:none;border-color:var(--primaer)}
+.zeile{position:relative;display:flex;align-items:center;border-radius:8px}
+.zeile:hover,.zeile.offen{background:var(--flaeche2)}
+.zeile.an{background:var(--flaeche3)}
+.eintrag{display:block;flex:1;min-width:0;text-align:left;border:0;background:none;padding:7px 4px 7px 10px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.zeile.an .eintrag{font-weight:600}
+.mehr{border:0;background:none;cursor:pointer;color:var(--leise);padding:4px 8px;border-radius:6px;font-size:16px;line-height:1;opacity:0}
+.zeile:hover .mehr,.zeile.an .mehr,.zeile.offen .mehr,.mehr:focus-visible{opacity:1}
+@media (hover:none){.mehr{opacity:1}}
+.mehr:hover{background:var(--flaeche3)}
+.menue{position:absolute;right:4px;top:100%;z-index:6;background:var(--flaeche);border:1px solid var(--linie-stark);border-radius:8px;box-shadow:0 6px 24px rgba(0,0,0,.18);padding:4px;min-width:150px}
+.menue button{display:block;width:100%;text-align:left;border:0;background:none;padding:7px 10px;border-radius:6px;cursor:pointer}
+.menue button:hover{background:var(--flaeche2)}
+.menue .rot{color:var(--rot)}
+.umbenennen{flex:1;min-width:0;border:1px solid var(--primaer);border-radius:6px;padding:5px 8px;margin:2px;background:var(--flaeche);color:var(--text);font:inherit}
 .liste .fuss{padding:14px 10px 0}
 .liste .fuss a{color:var(--primaer);cursor:pointer}
 .haupt{display:flex;flex-direction:column;min-height:0;padding:18px 28px 0}
@@ -116,18 +133,18 @@ input[type=checkbox]{accent-color:var(--primaer);width:16px;height:16px}
 <div id="chat" hidden>
   <aside class="liste" id="liste">
     <div class="marke">KAI KI</div>
-    <button class="knopf prim" type="button" id="neu">+ Gespräch</button>
-    <nav class="eintraege" id="eintraege" aria-label="Gespräche"></nav>
+    <div class="kopfzeile"><span class="klein">Chats</span><button class="knopf prim" type="button" id="neu">+ Chat</button></div>
+    <input class="suche" type="search" id="suche" placeholder="Chats suchen" aria-label="Chats suchen" autocomplete="off">
+    <nav class="eintraege" id="eintraege" aria-label="Chats"></nav>
     <p class="klein fuss" id="fuss"></p>
   </aside>
   <section class="haupt">
     <div class="kopf">
-      <button class="rund" id="menue" type="button" aria-label="Gespräche"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
-      <div class="mitte"><div class="titel" id="titel">Neues Gespräch</div><div class="klein" id="rechnet"></div></div>
-      <button class="knopf" type="button" id="loeschen" hidden>Gespräch löschen</button>
+      <button class="rund" id="menue" type="button" aria-label="Chats"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+      <div class="mitte"><div class="titel" id="titel">Neuer Chat</div><div class="klein" id="rechnet"></div></div>
     </div>
     <div class="bestaetigen" id="loeschen-frage" role="alertdialog" aria-labelledby="loeschen-text" hidden>
-      <span id="loeschen-text">Gespräch löschen? Das lässt sich nicht rückgängig machen.</span>
+      <span id="loeschen-text">Chat löschen? Das lässt sich nicht rückgängig machen.</span>
       <button class="knopf rot" type="button" id="loeschen-ja">Löschen</button>
       <button class="knopf" type="button" id="loeschen-nein">Abbrechen</button>
     </div>
@@ -148,6 +165,7 @@ input[type=checkbox]{accent-color:var(--primaer);width:16px;height:16px}
   var STOPP = '<svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>'
   var PFEIL = '<svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg>'
   var stand = null, gid = null, nachrichten = [], laufend = null, ton = null, tonNr = null, tonAbbruch = null, aufnahme = null
+  var liste = [], loeschId = null, menueOffen = null, umbenenneId = null, suchTakt = null
 
   function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] }) }
   function zeile(t) {
@@ -232,44 +250,86 @@ input[type=checkbox]{accent-color:var(--primaer);width:16px;height:16px}
     listeLaden(); zeichnen()
   }
   function abmelden() { api('/api/abmelden', { method: 'POST' }).then(function () { gid = null; nachrichten = []; laden() }) }
+  // ---------- Chats: Liste, Suche, ⋯ mit Umbenennen und Löschen (0.1.37, wie in der App) ----------
   function listeLaden() {
-    api('/api/gespraeche').then(function (r) { return r.json() }).then(function (d) {
-      var box = $('#eintraege'); box.innerHTML = ''
-      ;(d.gespraeche || []).forEach(function (g) {
-        var b = document.createElement('button'); b.type = 'button'; b.className = 'eintrag' + (g.id === gid ? ' an' : '')
-        b.textContent = g.titel; b.title = g.titel
-        b.addEventListener('click', function () { oeffnen(g.id) })
-        box.appendChild(b)
-      })
+    var q = $('#suche').value.trim()
+    api('/api/gespraeche' + (q ? '?q=' + encodeURIComponent(q) : '')).then(function (r) { return r.json() }).then(function (d) {
+      liste = d.gespraeche || []; listeZeichnen()
     }).catch(function () {})
+  }
+  function listeZeichnen() {
+    var box = $('#eintraege'); box.innerHTML = ''
+    if (!liste.length) { var p = document.createElement('p'); p.className = 'klein'; p.style.padding = '4px 10px'
+      p.textContent = $('#suche').value.trim() ? 'Nichts gefunden.' : 'Noch keine Chats — sie erscheinen hier nach der ersten Antwort.'; box.appendChild(p); return }
+    liste.forEach(function (g) {
+      var z = document.createElement('div'); z.className = 'zeile' + (g.id === gid ? ' an' : '') + (g.id === menueOffen ? ' offen' : '')
+      if (g.id === umbenenneId) {
+        var f = document.createElement('input'); f.className = 'umbenennen'; f.value = g.titel; f.setAttribute('aria-label', 'Neuer Name')
+        f.addEventListener('keydown', function (e) {
+          if (e.key === 'Enter') { e.preventDefault(); umbenennen(g.id, f.value) }
+          else if (e.key === 'Escape') { umbenenneId = null; listeZeichnen() }
+        })
+        f.addEventListener('blur', function () { if (umbenenneId === g.id) umbenennen(g.id, f.value) })
+        z.appendChild(f); box.appendChild(z); setTimeout(function () { f.focus(); f.select() }, 0); return
+      }
+      var b = document.createElement('button'); b.type = 'button'; b.className = 'eintrag'
+      b.textContent = g.titel; b.title = g.titel
+      b.addEventListener('click', function () { oeffnen(g.id) })
+      var m = document.createElement('button'); m.type = 'button'; m.className = 'mehr'; m.textContent = '⋯'
+      m.setAttribute('aria-label', 'Mehr zu „' + g.titel + '“'); m.setAttribute('aria-haspopup', 'menu'); m.setAttribute('aria-expanded', g.id === menueOffen ? 'true' : 'false')
+      m.addEventListener('click', function (e) { e.stopPropagation(); menueOffen = menueOffen === g.id ? null : g.id; listeZeichnen() })
+      z.appendChild(b); z.appendChild(m)
+      if (g.id === menueOffen) {
+        var menu = document.createElement('div'); menu.className = 'menue'; menu.setAttribute('role', 'menu')
+        var u = document.createElement('button'); u.type = 'button'; u.setAttribute('role', 'menuitem'); u.textContent = 'Umbenennen'
+        u.addEventListener('click', function (e) { e.stopPropagation(); menueOffen = null; umbenenneId = g.id; listeZeichnen() })
+        var l = document.createElement('button'); l.type = 'button'; l.setAttribute('role', 'menuitem'); l.className = 'rot'; l.textContent = 'Löschen'
+        l.addEventListener('click', function (e) { e.stopPropagation(); menueOffen = null; listeZeichnen(); loeschenFrage(g) })
+        menu.appendChild(u); menu.appendChild(l); z.appendChild(menu)
+      }
+      box.appendChild(z)
+    })
+  }
+  document.addEventListener('click', function () { if (menueOffen) { menueOffen = null; listeZeichnen() } })
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && menueOffen) { menueOffen = null; listeZeichnen() } })
+  $('#suche').addEventListener('input', function () { clearTimeout(suchTakt); suchTakt = setTimeout(listeLaden, 200) })
+  function umbenennen(id, titel) {
+    titel = (titel || '').trim(); umbenenneId = null
+    if (!titel) return listeZeichnen()
+    api('/api/gespraeche/' + encodeURIComponent(id) + '/umbenennen', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ titel: titel }) })
+      .then(function (r) { return r.json().then(function (d) { if (!r.ok) throw new Error(d.fehler || 'Umbenennen ging nicht.'); return d }) })
+      .then(function (d) { if (id === gid) $('#titel').textContent = d.titel; listeLaden() })
+      .catch(function (err) { hinweis(err.message, true); listeLaden() })
   }
   function oeffnen(id) {
     if (laufend) return hinweis('Erst die laufende Antwort abwarten oder stoppen.')
     api('/api/gespraeche/' + encodeURIComponent(id)).then(function (r) { return r.json() }).then(function (g) {
-      gid = g.id; nachrichten = g.nachrichten || []; $('#titel').textContent = g.titel || 'Gespräch'
+      tonAus(); gid = g.id; nachrichten = g.nachrichten || []; $('#titel').textContent = g.titel || 'Chat'
       $('#chat').classList.remove('offen'); loeschenFrage(false); zeichnen(); listeLaden()
     }).catch(function () {})
   }
   $('#neu').addEventListener('click', function () {
     if (laufend) return hinweis('Erst die laufende Antwort abwarten oder stoppen.')
-    gid = null; nachrichten = []; $('#titel').textContent = 'Neues Gespräch'; $('#chat').classList.remove('offen'); loeschenFrage(false); zeichnen(); listeLaden(); $('#frage').focus()
+    gid = null; nachrichten = []; $('#titel').textContent = 'Neuer Chat'; $('#chat').classList.remove('offen'); loeschenFrage(false); zeichnen(); listeLaden(); $('#frage').focus()
   })
-  // ---------- Gespräch löschen (Rückfrage auf der Seite, kein Browser-Dialog) ----------
-  function loeschenFrage(an) {
-    $('#loeschen-frage').hidden = !an
-    if (an) { $('#loeschen-text').textContent = 'Gespräch „' + $('#titel').textContent + '“ löschen? Das lässt sich nicht rückgängig machen.'; $('#loeschen-nein').focus() }
+  // ---------- Chat löschen (über ⋯ in der Liste; Rückfrage auf der Seite, kein Browser-Dialog) ----------
+  function loeschenFrage(g) {
+    if (g && laufend && g.id === gid) return hinweis('Erst die laufende Antwort abwarten oder stoppen.')
+    loeschId = g ? g.id : null
+    $('#loeschen-frage').hidden = !g
+    if (g) { $('#chat').classList.remove('offen'); $('#loeschen-text').textContent = 'Chat „' + g.titel + '“ löschen? Das lässt sich nicht rückgängig machen.'; $('#loeschen-nein').focus() }
   }
-  $('#loeschen').addEventListener('click', function () {
-    if (laufend) return hinweis('Erst die laufende Antwort abwarten oder stoppen.')
-    loeschenFrage(true)
-  })
-  $('#loeschen-nein').addEventListener('click', function () { loeschenFrage(false) })
+  $('#loeschen-nein').addEventListener('click', function () { loeschenFrage(null) })
   $('#loeschen-ja').addEventListener('click', function () {
-    if (!gid) return loeschenFrage(false)
+    var id = loeschId
+    if (!id) return loeschenFrage(null)
     $('#loeschen-ja').disabled = true
-    api('/api/gespraeche/' + encodeURIComponent(gid) + '/loeschen', { method: 'POST' })
+    api('/api/gespraeche/' + encodeURIComponent(id) + '/loeschen', { method: 'POST' })
       .then(function (r) { return r.json().then(function (d) { if (!r.ok) throw new Error(d.fehler || 'Löschen ging nicht.') }) })
-      .then(function () { tonAus(); gid = null; nachrichten = []; $('#titel').textContent = 'Neues Gespräch'; loeschenFrage(false); hinweis('Gespräch gelöscht.'); zeichnen(); listeLaden() })
+      .then(function () {
+        if (id === gid) { tonAus(); gid = null; nachrichten = []; $('#titel').textContent = 'Neuer Chat' }
+        loeschenFrage(null); hinweis('Chat gelöscht.'); zeichnen(); listeLaden()
+      })
       .catch(function (err) { hinweis(err.message, true) })
       .then(function () { $('#loeschen-ja').disabled = false })
   })
@@ -278,7 +338,6 @@ input[type=checkbox]{accent-color:var(--primaer);width:16px;height:16px}
   function dauerText(s) { return s == null ? '' : (s < 60 ? Math.round(s) + ' s' : Math.round(s / 60) + ' min') }
   function zeichnen(laufText) {
     var v = $('#verlauf'), unten = v.scrollHeight - v.scrollTop - v.clientHeight < 40
-    $('#loeschen').hidden = !gid
     if (!nachrichten.length && laufText == null) {
       v.innerHTML = '<div class="leer"><h2>Wie kann ich helfen?</h2><p class="klein">Rechnet auf ' + esc(stand.rechner) + ' — nichts verlässt das Heimnetz.</p></div>'
       return
@@ -349,6 +408,8 @@ input[type=checkbox]{accent-color:var(--primaer);width:16px;height:16px}
   }
 
   // ---------- Vorlesen (feste Stimme, Ton vom Mac) ----------
+  // Satz für Satz (0.1.37): Teil 0 holen und spielen; den nächsten Teil holt die Seite schon, während der vorige spielt. Anhalten bricht
+  // die Anfrage ab und verwirft, was noch nicht gespielt ist.
   function tonAus() {
     if (tonAbbruch) { tonAbbruch.abort(); tonAbbruch = null }
     if (ton) { ton.pause(); URL.revokeObjectURL(ton.src); ton = null }
@@ -358,15 +419,29 @@ input[type=checkbox]{accent-color:var(--primaer);width:16px;height:16px}
     if (tonNr === nr) { tonAus(); zeichnen(); return }
     tonAus(); tonNr = nr; zeichnen()
     var abbruch = new AbortController(); tonAbbruch = abbruch
-    api('/api/vorlesen', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ gid: gid, nr: nr }), signal: abbruch.signal })
-      .then(function (r) { if (!r.ok) return r.json().then(function (d) { throw new Error(d.fehler || 'Vorlesen ging nicht.') }); return r.blob() })
-      .then(function (b) {
+    var g = gid, teile = null, naechster = null
+    function holen(i) {
+      return api('/api/vorlesen', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ gid: g, nr: nr, teil: i }), signal: abbruch.signal })
+        .then(function (r) {
+          if (!r.ok) return r.json().then(function (d) { throw new Error(d.fehler || 'Vorlesen ging nicht.') })
+          teile = +(r.headers.get('X-Teile') || 1); return r.blob()
+        })
+    }
+    function fertig() { if (tonNr === nr) { tonAus(); zeichnen() } }
+    function spielen(i, b) {
+      if (tonNr !== nr || abbruch.signal.aborted) return
+      if (i + 1 < teile) { naechster = holen(i + 1); naechster.catch(function () {}) } else naechster = null
+      if (ton) URL.revokeObjectURL(ton.src)
+      ton = new Audio(URL.createObjectURL(b))
+      ton.addEventListener('ended', function () {
         if (tonNr !== nr) return
-        tonAbbruch = null; ton = new Audio(URL.createObjectURL(b))
-        ton.addEventListener('ended', function () { if (tonNr === nr) { tonAus(); zeichnen() } })
-        return ton.play()
+        if (!naechster) return fertig()
+        naechster.then(function (b2) { spielen(i + 1, b2) }).catch(fehler)
       })
-      .catch(function (err) { if (err.name !== 'AbortError') { hinweis(err.message, true); if (tonNr === nr) { tonAus(); zeichnen() } } })
+      ton.play().catch(fehler)
+    }
+    function fehler(err) { if (err && err.name !== 'AbortError') { hinweis(err.message, true); fertig() } }
+    holen(0).then(function (b) { spielen(0, b) }).catch(fehler)
   }
 
   // ---------- Mikrofon (nur mit HTTPS) — Ton wird auf dem Mac erkannt (Whisper) ----------

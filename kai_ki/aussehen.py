@@ -142,7 +142,10 @@ def stylesheet(n: str) -> str:
     QLabel#leistenkopf {{ font-size: 12px; font-weight: 600; letter-spacing: 0.3px; }}
     QLineEdit#leistensuche {{ margin: 0 8px; padding: 4px 6px; border-radius: 8px; background: {c['flaeche']}; font-size: 13px; }}
     QListWidget#gespraeche {{ background: transparent; border: none; outline: none; font-size: 13px; }}
-    QListWidget#gespraeche::item {{ padding: 5px 10px; margin: 0 8px; border-radius: 8px; color: {c['text']}; }}
+    QListWidget#gespraeche::item {{ padding: 5px 34px 5px 10px; margin: 0 8px; border-radius: 8px; color: {c['text']}; }}
+    QToolButton#chatmehr {{ border: none; border-radius: 6px; padding: 0 6px; background: transparent; color: {c['leise']}; font-size: 15px; }}
+    QToolButton#chatmehr:hover {{ background: {c['flaeche3']}; color: {c['text']}; }}
+    QPushButton#chatneu {{ padding: 3px 10px; margin-right: 8px; border-radius: 7px; font-size: 12px; font-weight: 600; }}
     QListWidget#gespraeche::item:hover:!selected {{ background: {c['flaeche2']}; }}
     QListWidget#gespraeche::item:selected {{ background: {c['flaeche3']}; color: {c['text']}; }}
     QLabel#chattitel {{ font-size: 16px; font-weight: 700; }}

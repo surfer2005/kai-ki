@@ -155,7 +155,7 @@ class ChatFenster(QWidget):
         # Kopf: Titel des Gesprächs, darunter ausdrücklich „Allgemeiner Chat“; rechts der Weg zum KI-Chat in KAI
         kopf = QHBoxLayout(); kopf.setSpacing(10)
         kt = QVBoxLayout(); kt.setSpacing(0)
-        self.titel = QLabel("Neues Gespräch"); self.titel.setObjectName("chattitel")
+        self.titel = QLabel("Neuer Chat"); self.titel.setObjectName("chattitel")
         self.markierung = QLabel(MARKIERUNG); ton(self.markierung, "leise")
         self.markierung.setToolTip("Dieser Chat kennt keine Daten aus KAI und schickt nichts an KAI. Fragen zu Meldungen, Bordbüchern, "
                                    "Rechnungen … stellst du im KI-Chat in KAI — dort fragt KAI selbst ab und zeigt die Datenquelle.")
@@ -252,7 +252,7 @@ class ChatFenster(QWidget):
             self.hinweis.setText("Erst die laufende Antwort abwarten oder stoppen (■)."); return
         self.vorlesen_anhalten()
         self.nachrichten = []; self.anhang = None; self.hinweis.setText(""); self.gid = None
-        self.verlauf_zeigen(); self.titel_zeigen("Neues Gespräch"); self.liste.aktualisieren(None)
+        self.verlauf_zeigen(); self.titel_zeigen("Neuer Chat"); self.liste.aktualisieren(None)
         self.eingabe.setFocus()
 
     def oeffnen(self, gid: str):
@@ -261,10 +261,10 @@ class ChatFenster(QWidget):
             self.hinweis.setText("Erst die laufende Antwort abwarten oder stoppen (■)."); self.liste.aktualisieren(self.gid); return
         g = verlauf.laden(gid)
         if not g:
-            self.hinweis.setText("Gespräch nicht gefunden."); self.liste.aktualisieren(); return
+            self.hinweis.setText("Chat nicht gefunden."); self.liste.aktualisieren(); return
         self.vorlesen_anhalten()
         self.gid = gid; self.nachrichten = list(g.get("nachrichten") or []); self.anhang = None; self.hinweis.setText("")
-        self.titel_zeigen(g.get("titel") or "Gespräch")
+        self.titel_zeigen(g.get("titel") or "Chat")
         self.verlauf_zeigen()
         self.liste.aktualisieren(gid); self.eingabe.setFocus()
 
@@ -487,6 +487,17 @@ class ChatFenster(QWidget):
             self.verlauf_zeigen(unten=False)
         threading.Thread(target=self._sprechen, args=(vorlese_text(self.nachrichten[nr]["content"]), self._vorlese_lauf), daemon=True).start()
 
+    def _afplay(self, wav: bytes, lauf: int) -> None:
+        """Ein Stück abspielen (macOS afplay) — kehrt nach dem Ende zurück; angehalten → sofort."""
+        if lauf != self._vorlese_lauf:
+            return
+        datei = Path(tempfile.mkstemp(suffix=".wav")[1]); datei.write_bytes(wav)
+        try:
+            self.abspielen = subprocess.Popen(["afplay", str(datei)])
+            self.abspielen.wait()
+        finally:
+            datei.unlink(missing_ok=True)
+
     def vorlesen_anhalten(self, neu_zeigen: bool = True):
         """Noch einmal geklickt (oder anderes Gespräch): Abspielen beenden, ein noch laufender Sprechauftrag wird nicht mehr abgespielt."""
         self._vorlese_lauf += 1
@@ -498,20 +509,33 @@ class ChatFenster(QWidget):
             self.verlauf_zeigen(unten=False)
 
     def _sprechen(self, text: str, lauf: int):
-        try:
-            wav, _sek = self.sprecher_holen().sprechen(text, "de", fortschritt=lambda t: self.bote.hinweis.emit(t), zweck="vorlesen")
-            if lauf != self._vorlese_lauf:                         # inzwischen angehalten
-                return
-            datei = Path(tempfile.mkstemp(suffix=".wav")[1]); datei.write_bytes(wav)
+        """Satz für Satz (0.1.37): der erste Satz wird gesprochen, während der nächste schon berechnet wird — der erste Ton kommt nach
+        wenigen Sekunden statt nach der ganzen Antwort. „Anhalten“ verwirft, was noch nicht gesprochen ist. In der Aktivität stehen
+        Laden (falls), Zeit bis zum ersten Ton und Gesamtdauer."""
+        from .vorlesen import satzweise, vorlese_stuecke
+        sp = self.sprecher_holen()
+        stuecke = vorlese_stuecke(text)
+        weg = lambda: lauf != self._vorlese_lauf            # noqa: E731
+        schluessel = f"vorlesen-mac-{lauf}"
+        if self.protokoll:
+            self.protokoll.begonnen(schluessel, "Chat (Mac)", "vorlesen_mac", text[:80])
+
+        def erzeugen(stueck: str, messung: dict) -> bytes:
+            wav, _sek = sp.sprechen(stueck, "de", fortschritt=lambda t: self.bote.hinweis.emit(t), zweck="vorlesen", messung=messung)
+            return wav
+
+        def abspielen(wav: bytes) -> None:
             self.bote.hinweis.emit("")
-            try:
-                self.abspielen = subprocess.Popen(["afplay", str(datei)])
-                self.abspielen.wait()
-            finally:
-                datei.unlink(missing_ok=True)
-            self.bote.vorgelesen.emit(lauf, "")
+            self._afplay(wav, lauf)
+        try:
+            r = satzweise(stuecke, erzeugen, abspielen, abgebrochen=weg)
         except Exception as e:  # noqa: BLE001
-            self.bote.vorgelesen.emit(lauf, str(e))
+            r = {"ok": False, "fehler": str(e), "gestoppt": False, "dauer_s": 0}
+        if self.protokoll:
+            self.protokoll.beendet(schluessel, {"von": "Chat (Mac)", "art": "vorlesen_mac", "ok": r["ok"], "dauer_s": r.get("dauer_s"),
+                                                "fehler": r.get("fehler"), "gestoppt": r.get("gestoppt"), "laden_s": r.get("laden_s"),
+                                                "erster_ton_s": r.get("erster_ton_s"), "stuecke": r.get("stuecke")})
+        self.bote.vorgelesen.emit(lauf, "" if r["ok"] else r["fehler"])
 
     def vorgelesen(self, lauf: int, fehler: str):
         if lauf != self._vorlese_lauf:

@@ -30,6 +30,32 @@ ab 0.1.22 auch von **E-Mail-Postfächern** (iCloud, web.de, Outlook.com/Live, an
 Quelle liegt im KAI-Repo unter `edge/kai-ki/` und wird hierher gespiegelt. Release: Version in `kai_ki/__init__.py`
 anheben, Tag `vX.Y.Z` pushen → GitHub baut die App (macOS arm64) und legt das Release an.
 
+## Vorlesen Satz für Satz, zwei Schalter, Chats (0.1.37)
+
+Peter 2026-12-07 nach der Prüfung durch seinen Chef („über 1 Minute, obwohl Vorladen eingestellt war“):
+
+- **Ursache der Wartezeit:** Chat und Heimnetz ließen die ganze Antwort (bis 1.500 Zeichen) am Stück sprechen und spielten erst danach —
+  bei ~0,1 s je Zeichen (MacBook Air M3) 1–2½ Minuten Stille, egal ob vorgeladen. Dazu kam beim ersten Satz nach dem Laden die
+  Einlaufzeit des Modells (Rechenkerne der Grafik) und bei jedem Start eine Nachfrage bei Hugging Face.
+- **Satz für Satz überall** (`kai_ki/vorlesen.py`): `vorlese_stuecke()` = 1:1 `vorleseStuecke()` aus KAI (erster Satz ≤ 140 Zeichen,
+  danach Stücke bis ~280 Zeichen; Prüfung `tests/vorlese_stuecke_faelle.json`, von KAI selbst gerechnet). `satzweise()` berechnet den
+  nächsten Satz, während der vorige spielt; „Anhalten“ verwirft den Rest. Chat der App: `chatfenster._sprechen`; Heimnetz: die Seite holt
+  `/api/vorlesen` mit `teil` = 0, 1, … (Antwort `X-Teile`) und den nächsten Teil schon während des Spielens. KI-Chat in KAI: kam schon
+  satzweise vom Server.
+- **Aufwärmen:** nach dem Laden spricht die Stimme einmal stumm „Guten Tag, hier spricht KAI.“ (`QwenSprecher.aufwaermen`), der Ton wird
+  verworfen. Vorladen läuft nacheinander (`_vorlade_sperre`) statt still übersprungen zu werden; `abgleichen()` lädt beim Start, beim
+  Einschalten, jede Minute und nach dem Laden/Entfernen der schnellen Variante. Der Dienst startet ohne Netzabfrage (`HF_HUB_OFFLINE=1`,
+  Rückfall einmal mit Netz).
+- **Zwei Schalter** unter Einstellungen → KAI: „Vorlesen“ und „Vertonen“ (je „heute · zuletzt“, Vertonen auf einem neuen Mac an; ein
+  „aus“ des alten Schalters „Vorlesen / Vertonen“ gilt für beide weiter). An KAI: `aufgaben.vorlesen`/`.vertonen`, `sprechen` = eines
+  von beiden. „Stimme geladen halten“ (Allgemein) bleibt die eine Einstellung fürs Laden; gehalten wird nur, wenn irgendwo Vorlesen an ist
+  (KAI, Chat oder Heimnetz — `vorlesen_gebraucht()`), sonst ist der Speicher frei.
+- **Reiter** der Einstellungen: Allgemein · KAI · Chat · Heimnetz, Allgemein beim Öffnen.
+- **Aktivität** je Vorlesen: Laden (falls), „erster Ton nach … s“, Zahl der Sätze, Gesamtdauer; Sprechaufträge aus KAI mit Zweck.
+- **Chats** (Seitenleiste und Heimnetz gleich): „Chats“, „+ Chat“, „Chats suchen“, je Chat rechts ⋯ mit „Umbenennen“ und „Löschen“
+  (Rückfrage); Rechtsklick geht weiter. Im Browser ersetzt das ⋯ „Gespräch löschen“ oben; Suche über `/api/gespraeche?q=`.
+- **Vertonen unverändert:** Qwen3-TTS 1.7B Base bf16, feste Männerstimme, gleiche Einstellungen.
+
 ## Schnelleres Vorlesen (0.1.36)
 
 Peter 2026-12-07: Vorlesen darf eine schnellere Variante bekommen, Vertonen bleibt unverändert.

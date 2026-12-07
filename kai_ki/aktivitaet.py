@@ -14,7 +14,8 @@ from . import einstellungen
 
 HOECHSTENS = 500
 KONTEXT = 12288                      # Tokens je Frage (hinein + heraus), so startet die App llama-server (-c je Platz)
-ART_NAME = {"chat": "Chat", "lesen": "Seite lesen", "sprechen": "Sprechen", "hoeren": "Mikrofon", "chat_mac": "Chat (Mac)"}
+ART_NAME = {"chat": "Chat", "lesen": "Seite lesen", "sprechen": "Sprechen", "hoeren": "Mikrofon", "chat_mac": "Chat (Mac)",
+            "vorlesen_mac": "Vorlesen"}
 
 
 def datei() -> Path:
@@ -57,8 +58,8 @@ class Protokoll:
         eintrag = {"zeit": datetime.now().isoformat(timespec="seconds"), "von": e.get("von") or e.get("quelle") or "",
                    "art": e.get("art") or "lesen", "ok": bool(e.get("ok")), "dauer_s": round(float(e.get("dauer_s") or 0), 1),
                    "tokens_ein": int(e.get("tokens_ein") or 0), "tokens_aus": int(e.get("tokens_aus") or 0)}
-        for k in ("id", "fehler", "gestoppt", "ton_s", "zeichen", "je_s", "modell"):
-            if e.get(k) not in (None, "", False):
+        for k in ("id", "fehler", "gestoppt", "ton_s", "zeichen", "je_s", "modell", "zweck", "laden_s", "erster_ton_s", "stuecke"):
+            if e.get(k) is not None and e.get(k) is not False and e.get(k) != "":
                 eintrag[k] = e[k] if k != "fehler" else str(e[k])[:300]
         with self._sperre:
             if schluessel:
@@ -81,23 +82,29 @@ class Protokoll:
 
     def je_aufgabe(self, jetzt: datetime | None = None) -> dict:
         """Für Einstellungen → KAI (0.1.35): je Auftragsart aus KAI (lesen, chat, hoeren, sprechen) {heute, fehler (heute), zuletzt (ISO)} —
-        Chat und Heimnetz auf diesem Mac zählen nicht mit (Art „chat_mac“)."""
+        Chat und Heimnetz auf diesem Mac zählen nicht mit (Art „chat_mac“, „vorlesen_mac“). Ab 0.1.37 Sprechaufträge zusätzlich je Zweck
+        (`vorlesen`, `vertonen`); ältere Einträge ohne Zweck zählen als Vertonen (so hieß ein Auftrag ohne Zweck schon immer)."""
         tag = (jetzt or datetime.now()).date().isoformat()
-        raus = {a: {"heute": 0, "fehler": 0, "zuletzt": None} for a in ("lesen", "chat", "hoeren", "sprechen")}
+        raus = {a: {"heute": 0, "fehler": 0, "zuletzt": None} for a in ("lesen", "chat", "hoeren", "sprechen", "vorlesen", "vertonen")}
         with self._sperre:
             eintraege = list(self.erledigt)
         for e in eintraege:                          # neueste zuerst
+            if e.get("art") == "sprechen":
+                self._zaehlen(raus[e.get("zweck") if e.get("zweck") in ("vorlesen", "vertonen") else "vertonen"], e, tag)
             r = raus.get(e.get("art"))
-            if r is None:
-                continue
-            z = str(e.get("zeit", ""))
-            if r["zuletzt"] is None:
-                r["zuletzt"] = z
-            if z.startswith(tag):
-                r["heute"] += 1
-                if not e.get("ok"):
-                    r["fehler"] += 1
+            if r is not None:
+                self._zaehlen(r, e, tag)
         return raus
+
+    @staticmethod
+    def _zaehlen(r: dict, e: dict, tag: str) -> None:
+        z = str(e.get("zeit", ""))
+        if r["zuletzt"] is None:
+            r["zuletzt"] = z
+        if z.startswith(tag):
+            r["heute"] += 1
+            if not e.get("ok"):
+                r["fehler"] += 1
 
     def heute(self, jetzt: datetime | None = None) -> dict:
         """Kennzahlen von heute: Aufträge, Tokens hinein/heraus, Rechenzeit (s)."""

@@ -350,11 +350,18 @@ class Ablage:
             raise HeimnetzFehler("ungültige Gesprächs-ID")
         return self._ordner(zugang) / f"{gid}.json"
 
-    def liste(self, zugang: str) -> list[dict]:
+    def liste(self, zugang: str, q: str = "") -> list[dict]:
+        """Chats dieses Zugangs, zuletzt geänderter oben. `q` (0.1.37, „Chats suchen“): wie in der App — jedes Wort muss im Titel oder
+        im Text vorkommen (Groß-/Kleinschreibung egal)."""
+        woerter = [w for w in (q or "").lower().split() if w]
         aus = []
         for f in self._ordner(zugang).glob("*.json"):
             g = _json_lesen(f, None)
             if isinstance(g, dict):
+                if woerter:
+                    text = ((g.get("titel") or "") + " " + " ".join(str(m.get("content", "")) for m in g.get("nachrichten", []))).lower()
+                    if not all(w in text for w in woerter):
+                        continue
                 aus.append({"id": g.get("id") or f.stem, "titel": g.get("titel") or "Gespräch", "geaendert": g.get("geaendert") or ""})
         return sorted(aus, key=lambda x: x["geaendert"], reverse=True)
 
@@ -368,6 +375,16 @@ class Ablage:
         if not f.is_file():
             return False
         f.unlink()
+        return True
+
+    def umbenennen(self, zugang: str, gid: str, titel: str) -> bool:
+        """Titel eines Chats dieses Zugangs ändern → True, wenn es ihn gab (Änderungszeit bleibt, die Liste springt nicht)."""
+        f = self._datei(zugang, gid)
+        g = _json_lesen(f, None) if f.is_file() else None
+        if not isinstance(g, dict):
+            return False
+        g["titel"] = titel
+        _json_schreiben(f, g)
         return True
 
     def speichern(self, zugang: str, g: dict) -> dict:
@@ -620,6 +637,7 @@ class HeimnetzDienst:
         self._wartend = 0
         self._zaehler_sperre = threading.Lock()
         self._nr = 0
+        self._vorlese_laeufe: dict = {}                # 0.1.37: je Zugang das laufende Vorlesen (für die Aktivität)
         self.rechner = rechnername()
 
     # ---------- Einstellung ----------
@@ -845,6 +863,9 @@ class HeimnetzDienst:
         m = re.fullmatch(r"/api/gespraeche/([^/]+)/loeschen", pfad)
         if m:
             return self._loeschen(h, zugang, m.group(1))
+        m = re.fullmatch(r"/api/gespraeche/([^/]+)/umbenennen", pfad)
+        if m:
+            return self._umbenennen(h, zugang, m.group(1))
         if pfad == "/api/hoeren":
             return self._hoeren(h)
         return self._json(h, 404, {"fehler": "Nicht gefunden."})
@@ -914,7 +935,9 @@ class HeimnetzDienst:
         if not zugang:
             return self._json(h, 401, {"fehler": "Bitte anmelden."})
         if pfad == "/api/gespraeche":
-            return self._json(h, 200, {"gespraeche": self.ablage.liste(zugang)})
+            from urllib.parse import parse_qs
+            q = (parse_qs(urlparse(h.path).query).get("q") or [""])[0][:200]
+            return self._json(h, 200, {"gespraeche": self.ablage.liste(zugang, q)})
         gid = pfad.rsplit("/", 1)[-1]
         if not GID.fullmatch(gid):
             return self._json(h, 404, {"fehler": "Nicht gefunden."})
@@ -1039,13 +1062,71 @@ class HeimnetzDienst:
         if not self.sprecher_holen:
             return self._json(h, 503, {"fehler": "Vorlesen ist auf diesem Mac nicht eingerichtet."})
         from .umgebung import SprecherFehler
+        from .vorlesen import vorlese_stuecke
+        # 0.1.37 Satz für Satz: die Seite holt Stück `teil` (0, 1, …) — das nächste schon, während das vorige spielt; die Antwort sagt
+        # in `X-Teile`, wie viele es gibt. Ohne `teil` (ältere Seite im Zwischenspeicher des Browsers) die ganze Antwort am Stück.
+        teil = d.get("teil")
+        text = vorlese_text(nachrichten[nr]["content"])
+        stuecke = vorlese_stuecke(text) if isinstance(teil, int) else [text]
+        i = teil if isinstance(teil, int) else 0
+        if not 0 <= i < len(stuecke):
+            return self._json(h, 404, {"fehler": "Diesen Teil gibt es nicht."})
+        lauf = self._vorlese_lauf(zugang, gid, nr, i, len(stuecke))
+        messung: dict = {}
+        beginn = time.monotonic()
         try:
-            wav, _sek = self.sprecher_holen().sprechen(vorlese_text(nachrichten[nr]["content"]), "de", zweck="vorlesen")
+            wav, _sek = self.sprecher_holen().sprechen(stuecke[i], "de", zweck="vorlesen", messung=messung)
         except SprecherFehler as ex:                    # Stimme ausgeschaltet / liegt nicht auf dem Mac: die Meldung, wie sie ist
+            self._vorlese_ende(zugang, lauf, fehler=str(ex))
             return self._json(h, 503, {"fehler": str(ex)})
         except Exception as ex:  # noqa: BLE001
+            self._vorlese_ende(zugang, lauf, fehler=str(ex))
             return self._json(h, 503, {"fehler": f"Vorlesen ging nicht: {ex}"})
-        self._text(h, 200, "audio/wav", wav)
+        if lauf is not None:
+            lauf["laden_s"] += float(messung.get("laden_s") or 0)
+            if i == 0:
+                lauf["erster_ton_s"] = round(time.monotonic() - beginn, 1)
+            if i == len(stuecke) - 1:
+                self._vorlese_ende(zugang, lauf)
+        self._text(h, 200, "audio/wav", wav, {"X-Teile": str(len(stuecke)), "X-Teil": str(i)})
+
+    def _vorlese_lauf(self, zugang: str, gid: str, nr: int, i: int, n: int) -> dict | None:
+        """Aktivität je Vorlesen im Heimnetz: beginnt mit Teil 0 (ein noch offenes Vorlesen desselben Zugangs gilt dann als gestoppt)."""
+        with self._zaehler_sperre:
+            alt = self._vorlese_laeufe.get(zugang)
+            if i == 0:
+                self._vorlese_laeufe[zugang] = {"gid": gid, "nr": nr, "beginn": time.monotonic(), "laden_s": 0.0, "erster_ton_s": None,
+                                                "stuecke": n}
+            lauf = self._vorlese_laeufe.get(zugang)
+        if i == 0 and alt:
+            self._vorlese_ende(zugang, alt, gestoppt=True)
+        return lauf if lauf and lauf["gid"] == gid and lauf["nr"] == nr else None
+
+    def _vorlese_ende(self, zugang: str, lauf: dict | None, fehler: str = "", gestoppt: bool = False) -> None:
+        if not lauf:
+            return
+        with self._zaehler_sperre:
+            if lauf.get("fertig"):
+                return
+            lauf["fertig"] = True
+            if self._vorlese_laeufe.get(zugang) is lauf:
+                del self._vorlese_laeufe[zugang]
+        if self.protokoll:
+            self.protokoll.beendet(None, {"von": f"Heimnetz · {self._name(zugang)}", "art": "vorlesen_mac", "ok": not fehler, "fehler": fehler,
+                                          "gestoppt": gestoppt, "dauer_s": time.monotonic() - lauf["beginn"], "laden_s": round(lauf["laden_s"], 1),
+                                          "erster_ton_s": lauf["erster_ton_s"], "stuecke": lauf["stuecke"]})
+
+    def _umbenennen(self, h, zugang: str, gid: str) -> None:
+        """Chat umbenennen (0.1.37, ⋯ in der Liste) — nur ein eigener; Titel höchstens 120 Zeichen."""
+        d = self._json_body(h)
+        if d is None:
+            return
+        titel = re.sub(r"\s+", " ", str(d.get("titel") or "")).strip()[:120]
+        if not titel:
+            return self._json(h, 400, {"fehler": "Bitte einen Namen eingeben."})
+        if not GID.fullmatch(gid or "") or not self.ablage.umbenennen(zugang, gid, titel):
+            return self._json(h, 404, {"fehler": "Nicht gefunden."})
+        self._json(h, 200, {"ok": True, "titel": titel})
 
     def _loeschen(self, h, zugang: str, gid: str) -> None:
         """Gespräch löschen (0.1.35) — nur ein eigenes; die Rückfrage stellt die Seite."""

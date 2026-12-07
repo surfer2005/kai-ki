@@ -82,7 +82,7 @@ class SprecherAttrappe:
         self.aufrufe = []; self.halt = None
 
     def sprechen(self, text, sprache="de", lebhaft=None, tempo=None, stimme=None, fortschritt=lambda t: None, modell=None, eingebaut=None,
-                 zweck="vertonen"):
+                 zweck="vertonen", messung=None):
         self.aufrufe.append({"text": text, "stimme": stimme, "modell": modell, "eingebaut": eingebaut, "zweck": zweck})
         if self.halt is not None:                             # „spricht gerade“, bis die Prüfung es freigibt
             self.halt.wait(5)
@@ -111,7 +111,7 @@ def test_chatfenster_verlauf_und_vorlesen(ordner, monkeypatch):
     try:
         assert c.markierung.text() == MARKIERUNG and "ohne KAI-Daten" in MARKIERUNG
         assert not c.kai_knopf.isVisibleTo(c)                 # ohne gekoppelte KAI kein Knopf
-        assert c.liste.leer.text().startswith("Noch keine Gespräche")
+        assert c.liste.leer.text().startswith("Noch keine Chats")
         # Frage → gespeichert, Antwort → gespeichert, Titel von der KI
         c.eingabe.setPlainText("Wie lange kocht ein Ei?"); c.senden()
         assert warten(app, lambda: not c.laeuft)
@@ -126,7 +126,7 @@ def test_chatfenster_verlauf_und_vorlesen(ordner, monkeypatch):
         assert len(verlauf.laden(c.gid)["nachrichten"]) == 4
         # Neues Gespräch, dann das alte wieder öffnen und weiterschreiben
         alt = c.gid; c.neu()
-        assert c.gid is None and c.titel.text() == "Neues Gespräch" and not c.liste.liste.selectedItems()
+        assert c.gid is None and c.titel.text() == "Neuer Chat" and not c.liste.liste.selectedItems()
         c.liste.oeffnen.emit(alt); app.processEvents()
         assert c.gid == alt and len(c.nachrichten) == 4 and "sieben Minuten" in c.anzeige.toPlainText()
         # umbenennen und löschen über die Liste (Rückfrage ersetzt)

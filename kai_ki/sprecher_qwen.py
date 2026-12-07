@@ -49,6 +49,9 @@ EINGEBAUT = {
     "weiblich": ("Freundliche, warme Frauenstimme, etwa 35 Jahre alt, klare hochdeutsche Aussprache, ruhiger und "
                  "verständlicher Erklärton, mittleres Tempo."),
 }
+# 0.1.37: nach dem Laden einmal stumm vorab sprechen (Aufwärmen) — der erste echte Satz zahlt sonst die Einlaufzeit (Rechenkerne
+# der Grafik werden beim ersten Satz übersetzt). Der Ton wird verworfen.
+AUFWAERM_SATZ = "Guten Tag, hier spricht KAI."
 REFERENZSATZ = ("Guten Tag. In diesem kurzen Film zeige ich Ihnen Schritt für Schritt, wie Sie Ihre Arbeit erledigen. "
                 "Nehmen Sie sich ruhig Zeit, wir gehen alles gemeinsam durch.")
 
@@ -159,6 +162,8 @@ class QwenSprecher:
         self.modell = modell                      # MODELL_KLON (Vertonen; Vorlesen ohne schnelle Variante) oder MODELL_SCHNELL (Vorlesen)
         self.name = name
         self.lock = threading.Lock()
+        self.aufgewaermt = False                  # 0.1.37: schon einmal gesprochen (oder vorab aufgewärmt) seit dem Start des Dienstes
+        self.ohne_netz = True                     # 0.1.37: Modell aus der Ablage laden, ohne bei Hugging Face nachzufragen (Rückfall: mit)
         self.hoerer_holen = hoerer_holen          # () → Hoerer (Whisper) — für die Mitschrift der Stimmprobe
         atexit.register(self.stoppen)             # auch bei Cmd+Q / Absturz der Oberfläche nicht weiterlaufen lassen
 
@@ -176,8 +181,13 @@ class QwenSprecher:
             alt = None
         if alt != DIENST:
             tmp = skript.with_suffix(".tmp"); tmp.write_text(DIENST, "utf-8"); tmp.replace(skript)
+        # 0.1.37: das Modell liegt schon auf dem Mac (geladen nur unter Einstellungen → Modelle) — ohne HF_HUB_OFFLINE fragt mlx-audio bei
+        # jedem Start erst bei Hugging Face nach (bei schwachem Netz Sekunden bis Minuten). Klappt der Start so nicht, einmal mit Netz.
         env = {**os.environ, "HF_HOME": str(QWEN / "hf"), "TOKENIZERS_PARALLELISM": "false"}
+        if self.ohne_netz:
+            env["HF_HUB_OFFLINE"] = "1"
         log = open(LOG, "a", encoding="utf-8")
+        self.aufgewaermt = False
         self.proc = subprocess.Popen([str(PYTHON), str(skript), self.modell, MODELL_ENTWURF], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=log, text=True, env=env, bufsize=1)
         beginn, stopp = time.time(), threading.Event()
@@ -192,6 +202,9 @@ class QwenSprecher:
             stopp.set()
         if not erste or not erste.get("bereit"):
             self.stoppen()
+            if self.ohne_netz:                    # Ablage unvollständig? einmal mit Netz versuchen, danach immer mit Netz
+                self.ohne_netz = False
+                return self.starten(fortschritt)
             raise SprecherFehler(f"Sprecher {self.name} startet nicht: " + ((erste or {}).get("fehler") or _log_ende(600)))
 
     def _auftrag(self, auftrag: dict) -> dict:
@@ -218,6 +231,22 @@ class QwenSprecher:
                 tmp.unlink(missing_ok=True)
         return str(ziel), REFERENZSATZ
 
+    def aufwaermen(self, sprache: str = "de", eingebaut: str = "maennlich", fortschritt=lambda t: None) -> float:
+        """Einmal stumm vorab sprechen (Aufrufer hält `lock`, Dienst läuft) → Sekunden. Gleiche Stimme, gleiche Einstellungen wie jeder
+        Satz — nur der Ton wird verworfen. Danach kommt der erste echte Satz ohne Einlaufzeit."""
+        if self.aufgewaermt:
+            return 0.0
+        beginn = time.monotonic()
+        ref, ref_text = self.eingebaute_stimme(eingebaut, sprache, fortschritt)
+        ziel = Path(tempfile.mkstemp(suffix=".wav", dir=QWEN)[1])
+        try:
+            self._auftrag({"saetze": [AUFWAERM_SATZ], "sprache": SPRACHE.get(sprache, "german"), "stimme": ref, "ref_text": ref_text,
+                           "temperatur": None, "ziel": str(ziel)})
+        finally:
+            ziel.unlink(missing_ok=True)
+        self.aufgewaermt = True
+        return time.monotonic() - beginn
+
     def sprechen(self, text: str, sprache: str = "de", stimme_pfad: str | None = None, stimme_schluessel: str | None = None,
                  eingebaut: str = "maennlich", temperatur=None, fortschritt=lambda t: None) -> tuple[bytes, float]:
         with self.lock:
@@ -235,6 +264,7 @@ class QwenSprecher:
                 stuecke = saetze(sprechtext(text) if sprache == "de" else text)
                 r = self._auftrag({"saetze": stuecke, "sprache": SPRACHE.get(sprache, "german"), "stimme": ref, "ref_text": ref_text,
                                    "temperatur": temperatur, "ziel": str(ziel)})
+                self.aufgewaermt = True
                 return ziel.read_bytes(), float(r.get("sekunden") or 0)
             finally:
                 ziel.unlink(missing_ok=True)
@@ -246,3 +276,4 @@ class QwenSprecher:
             except Exception:  # noqa: BLE001
                 self.proc.kill()
         self.proc = None
+        self.aufgewaermt = False

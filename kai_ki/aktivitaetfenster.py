@@ -68,6 +68,14 @@ def ergebnis_text(e: dict) -> str:
     zusatz = []
     if e.get("gestoppt"):
         zusatz.append("gestoppt")
+    if e.get("zweck"):
+        zusatz.append("Vorlesen" if e["zweck"] == "vorlesen" else "Vertonen")
+    if e.get("laden_s"):
+        zusatz.append(f"Laden {e['laden_s']:.1f} s".replace(".", ","))
+    if e.get("erster_ton_s") is not None:
+        zusatz.append(f"erster Ton nach {e['erster_ton_s']:.1f} s".replace(".", ","))
+    if e.get("stuecke"):
+        zusatz.append(f"{e['stuecke']} {'Satz' if e['stuecke'] == 1 else 'Sätze'}")
     if e.get("ton_s"):
         zusatz.append(f"{e['ton_s']:.1f} s Ton".replace(".", ","))
     if e.get("zeichen"):

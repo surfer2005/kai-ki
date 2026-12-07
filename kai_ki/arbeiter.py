@@ -12,7 +12,11 @@ KI-Gerät ausgeschaltet.“; 'vertonen' (Hörprobe, Erklärvideos; fehlt der Zwe
 Ab 0.1.36: KAI liest Antworten SATZWEISE vor (je Antwort mehrere kleine Sprechaufträge, Vorlesen vor Vertonen). Beim Abholen schickt der
 Ablauf `zwecke` mit (Vorlesen nur, wenn „Stimme geladen halten“ an ist) — so geht ein Vorlese-Stück nie an einen Mac, auf dem die Stimme
 aus ist, solange ein anderer sie geladen hat. Nach einem Stück meldet er sich nur dann neu bei KAI, wenn er dazwischen „lädt“ gemeldet hat
-(kein zusätzlicher Aufruf je Satz)."""
+(kein zusätzlicher Aufruf je Satz).
+
+Ab 0.1.37: getrennte Schalter „Vorlesen“ und „Vertonen“ (`aufgaben.vorlesen`/`.vertonen`). Kommt trotzdem ein Auftrag mit einem
+ausgeschalteten Zweck (älteres KAI ohne `zwecke`), geht sofort eine Meldung zurück. Je Sprechauftrag stehen Zweck und — falls die Stimme
+erst geladen werden musste — die Ladezeit in der Aktivität."""
 import base64
 import threading
 import time
@@ -153,9 +157,15 @@ class Arbeiter(threading.Thread):
         zweck = zweck_von(a.get("zweck"))
         self.begonnen({"id": a["id"], "art": "sprechen", "text": (a.get("text") or "")[:80]})
         beginn, letzt, gemeldet = time.time(), [0.0], [False]
-        if zweck == "vorlesen" and not self.einstellung().get("stimme_an", True):
+        e = self.einstellung()
+        if (e.get("aufgaben") or {}).get(zweck, True) is False:      # Schalter dieses Zwecks aus (älteres KAI schickt ihn trotzdem)
+            text = f"{'Vorlesen' if zweck == 'vorlesen' else 'Vertonen'} ist auf diesem KI-Gerät ausgeschaltet."
+            self.kai.ergebnis(a["id"], fehler=text, dauer_ms=0)
+            self.erledigt({"id": a["id"], "dauer_s": 0, "ok": False, "fehler": text, "art": "sprechen", "zweck": zweck})
+            return
+        if zweck == "vorlesen" and not e.get("stimme_an", True):
             self.kai.ergebnis(a["id"], fehler=AUS_TEXT_KAI, dauer_ms=0)
-            self.erledigt({"id": a["id"], "dauer_s": 0, "ok": False, "fehler": AUS_TEXT_KAI, "art": "sprechen"})
+            self.erledigt({"id": a["id"], "dauer_s": 0, "ok": False, "fehler": AUS_TEXT_KAI, "art": "sprechen", "zweck": zweck})
             return
         self.status("spricht")
 
@@ -169,17 +179,19 @@ class Arbeiter(threading.Thread):
             hinweis = abweichung(a.get("sprecher"), a.get("stimme_art"), a.get("stimme"))
             if hinweis:
                 self.melden(f"Sprechauftrag {a['id']}: {hinweis}")
+            messung: dict = {}
             wav, sekunden = self.sprecher.sprechen(a.get("text") or "", a.get("sprache") or "de", a.get("lebhaft"), a.get("tempo"),
                                                    a.get("stimme"), fortschritt=fortschritt, modell=a.get("sprecher"), eingebaut=a.get("stimme_art"),
-                                                   zweck=zweck)
+                                                   zweck=zweck, messung=messung)
             dauer = int((time.time() - beginn) * 1000)
             self.kai.ergebnis(a["id"], text=f"{sekunden:.1f} s Ton", dauer_ms=dauer, ton=base64.b64encode(wav).decode("ascii"))
-            self.erledigt({"id": a["id"], "dauer_s": dauer / 1000, "ok": True, "tokens": 0, "art": "sprechen", "ton_s": sekunden})
+            self.erledigt({"id": a["id"], "dauer_s": dauer / 1000, "ok": True, "tokens": 0, "art": "sprechen", "ton_s": sekunden,
+                           "zweck": zweck, "laden_s": messung.get("laden_s")})
         except KaiFehler:
             raise
         except Exception as e:  # noqa: BLE001 — Fehler an KAI melden, dort steht er bei der Hörprobe
             self.kai.ergebnis(a["id"], fehler=str(e)[:500], dauer_ms=int((time.time() - beginn) * 1000))
-            self.erledigt({"id": a["id"], "dauer_s": time.time() - beginn, "ok": False, "fehler": str(e), "art": "sprechen"})
+            self.erledigt({"id": a["id"], "dauer_s": time.time() - beginn, "ok": False, "fehler": str(e), "art": "sprechen", "zweck": zweck})
         finally:
             if gemeldet[0]:                      # nur wenn „lädt“ an KAI ging — sonst kein zusätzlicher Aufruf je vorgelesenem Satz
                 self.melden_kai("bereit")

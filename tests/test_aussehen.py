@@ -82,8 +82,9 @@ def test_seitenleiste_wie_reiter(app, tmp_path, monkeypatch):
         # 0.1.34: keine Sprecher-/Stimmenwahl mehr — feste Stimme; ab 0.1.35 unter Einstellungen → Allgemein → „Stimme zum Vorlesen“
         assert not hasattr(f, "sprecher_wahl") and not hasattr(f, "stimme_wahl")
         assert any("Männerstimme · Qwen3-TTS" in w.text() for w in f.stimme.findChildren(QtWidgets.QLabel))
-        # 0.1.35: Einstellungen in Reitern KAI · Chat · Heimnetz · Allgemein (Klick-Dummy Version 8)
-        assert [f.einst_reiter.tabText(i) for i in range(f.einst_reiter.count())] == ["KAI", "Chat", "Heimnetz", "Allgemein"]
+        # 0.1.37 (Peter 07.12.: „den Reiter allgemein als erstes setzen“): Allgemein · KAI · Chat · Heimnetz, Allgemein beim Öffnen
+        assert [f.einst_reiter.tabText(i) for i in range(f.einst_reiter.count())] == ["Allgemein", "KAI", "Chat", "Heimnetz"]
+        assert f.einst_reiter.currentIndex() == f.einst_index["allgemein"] == 0
         j = f.modell.findData("qwen35-9b"); f.modell.setCurrentIndex(j); f.modell.activated.emit(j); app.processEvents()
         assert not f.speichern_knopf.isEnabled()                                    # unverändert → nichts zu speichern
         # „Weitere Modelle laden …“ führt zu Einstellungen → Modelle

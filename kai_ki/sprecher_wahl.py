@@ -17,6 +17,14 @@ unverändert beim großen Modell. „Stimme geladen halten“ gilt dann für das
 ist 15 Minuten (Mac mit höchstens 16 GB: 5 Minuten) nach dem letzten Vertonungsauftrag wieder frei — so liegen auf einem kleinen Mac nie
 Antwortmodell, Hörer, Vorlese- UND Vertonungsmodell dauerhaft gleichzeitig im Arbeitsspeicher.
 
+Ab 0.1.37 (Peter 2026-12-07, Chef: „über 1 Minute, obwohl Vorladen eingestellt war“):
+- Unter Einstellungen → KAI zwei Schalter „Vorlesen“ und „Vertonen“ (`kai_aufgaben()`, Vertonen auf einem neuen Mac an).
+- „Stimme geladen halten“ bleibt die EINE Einstellung fürs Laden. Gehalten wird die Vorlesestimme aber nur, wenn überhaupt jemand
+  vorlesen kann (`vorlesen_gebraucht()`: Vorlesen für KAI, Vorlesen im Chat oder Vorlesen im Heimnetz an) — sind alle drei aus, ist sie
+  frei, ohne dass man den Schalter anfassen muss (`halten`).
+- Nach dem Laden spricht der Sprecher einmal stumm einen kurzen Satz (Aufwärmen), damit der erste echte Satz nicht die Einlaufzeit zahlt.
+- `sprechen(…, messung={})` schreibt `laden_s` (wie lange auf das Laden gewartet wurde) für die Aktivität.
+
 Es gibt EIN Exemplar für die ganze App (app.py `sprecher_holen`); alle Wege (Chat, Heimnetz, KAI-Aufträge) laufen über die Sperre des
 jeweiligen Sprechers (QwenSprecher.lock) — je Modell nacheinander. Chatterbox wird nicht mehr benutzt (umgebung.py entfernt ihn)."""
 import threading
@@ -54,6 +62,31 @@ def vorladen_an(cfg: dict, _ram_gb: int | None = None) -> bool:
     """„Stimme geladen halten“: gewählt (gemerkt) — sonst aus."""
     v = cfg.get("vorlesen_vorladen")
     return bool(v) if isinstance(v, bool) else vorladen_vorgabe()
+
+
+KAI_AUFGABEN = ("lesen", "chat", "hoeren", "vorlesen", "vertonen")
+
+
+def kai_aufgaben(cfg: dict) -> dict:
+    """Die Schalter unter Einstellungen → KAI → „Was dieser Mac für KAI macht“ (gemerkt in `kai_aufgaben`, Vorgabe alle an — Vertonen
+    also auf einem neuen Mac an). Bis 0.1.36 gab es EINEN Schalter „Vorlesen / Vertonen“ (`sprechen`): dessen Stand gilt für beide, bis
+    einer der neuen Schalter einmal umgelegt ist."""
+    a = cfg.get("kai_aufgaben") if isinstance(cfg.get("kai_aufgaben"), dict) else {}
+    alt = a.get("sprechen", True) is not False
+    return {k: (a.get(k, alt if k in ("vorlesen", "vertonen") else True) is not False) for k in KAI_AUFGABEN}
+
+
+def vorlesen_gebraucht(cfg: dict) -> bool:
+    """Kann überhaupt jemand vorlesen lassen? Vorlesen für KAI, Vorlesen im Chat der App oder Vorlesen im Heimnetz (eingeschaltet und
+    der Chat im Heimnetz läuft). Sind alle aus, muss die Vorlesestimme nicht geladen bleiben."""
+    h = cfg.get("heimnetz") if isinstance(cfg.get("heimnetz"), dict) else {}
+    return (kai_aufgaben(cfg)["vorlesen"] or cfg.get("chat_vorlesen", True) is not False
+            or (bool(h.get("an")) and h.get("vorlesen", True) is not False))
+
+
+def halten(cfg: dict) -> bool:
+    """Vorlesestimme geladen halten = „Stimme geladen halten“ an UND jemand kann vorlesen."""
+    return vorladen_an(cfg) and vorlesen_gebraucht(cfg)
 
 
 def abweichung(modell=None, eingebaut=None, stimme: dict | None = None) -> str:
@@ -123,6 +156,7 @@ class SprecherWahl:
         self._qwen = None                        # großes Modell (Vertonen)
         self._schnell = None                     # schnelle Variante (Vorlesen)
         self._sperre = threading.Lock()          # schützt _aktiv, _laedt, _zuletzt*
+        self._vorlade_sperre = threading.Lock()  # 0.1.37: Vorladen nacheinander (statt still zu überspringen, wenn gerade etwas lädt)
         self._aktiv = 0                          # wie viele gerade sprechen (oder warten)
         self._laedt = False
         self._fehler = ""
@@ -134,6 +168,11 @@ class SprecherWahl:
     @property
     def vorladen_an(self) -> bool:
         return vorladen_an(self.cfg, self.ram)
+
+    @property
+    def halten(self) -> bool:
+        """Vorlesestimme geladen halten (0.1.37): „Stimme geladen halten“ an und Vorlesen irgendwo eingeschaltet."""
+        return halten(self.cfg)
 
     @property
     def qwen(self):
@@ -192,11 +231,12 @@ class SprecherWahl:
 
     # ---------- Sprechen ----------
     def sprechen(self, text: str, sprache: str = "de", lebhaft=None, tempo=None, stimme: dict | None = None,
-                 fortschritt=lambda t: None, modell=None, eingebaut=None, zweck: str = "vertonen") -> tuple[bytes, float]:
+                 fortschritt=lambda t: None, modell=None, eingebaut=None, zweck: str = "vertonen", messung: dict | None = None) -> tuple[bytes, float]:
         """Text → WAV mit der festen Stimme. `zweck` = 'vorlesen' (Antwort vorlesen: nur mit „Stimme geladen halten“ an — sonst sofort
         SprecherFehler(AUS_TEXT), es wird nichts geladen; spricht mit der schnellen Variante, wenn sie da ist) oder 'vertonen' (läuft immer,
         lädt bei Bedarf, immer das große Modell). lebhaft/tempo (Chatterbox) sowie modell/eingebaut/stimme (Vorgaben aus KAI) werden nicht
-        benutzt; eine Abweichung steht im Protokoll des Sprechers."""
+        benutzt; eine Abweichung steht im Protokoll des Sprechers. `messung` (dict, 0.1.37) bekommt `laden_s`: so lange wurde gewartet,
+        bis die Stimme geladen (und aufgewärmt) war — 0, wenn sie bereit war."""
         zweck = zweck_von(zweck)
         if zweck == "vorlesen" and not self.vorladen_an:
             raise SprecherFehler(AUS_TEXT)
@@ -210,11 +250,18 @@ class SprecherWahl:
         with self._sperre:
             self._aktiv += 1
             neu = not sp.bereit()
+            wartet = neu or self._laedt                # lädt gerade (Vorladen beim Start/Einschalten): darauf warten zählt als Laden
             if neu:
                 self._laedt = True
         try:
             if neu:
                 fortschritt("Stimme wird geladen …")
+            if wartet:
+                beginn = time.monotonic()
+                with sp.lock:                          # wartet auch auf ein laufendes Vorladen samt Aufwärmen
+                    sp.starten(fortschritt)
+                if messung is not None:
+                    messung["laden_s"] = round(time.monotonic() - beginn, 1)
             wav = sp.sprechen(text, sprache, eingebaut=FEST["eingebaut"], fortschritt=fortschritt)
             self._fehler = ""
             return wav
@@ -236,16 +283,25 @@ class SprecherWahl:
         Fehlt ein Modell, wird nichts geladen (→ False)."""
         if fehlt("vorlesen"):
             return False
+        with self._vorlade_sperre:                 # läuft schon ein Vorladen: danach prüfen, ob das jetzt gültige Modell bereit ist
+            return self._vorladen(fortschritt)
+
+    def _vorladen(self, fortschritt) -> bool:
+        q = self.vorlese_sprecher()
+        if q.bereit() and getattr(q, "aufgewaermt", True):
+            return True
         with self._sperre:
-            if self._laedt:
-                return True
             self._laedt = True
         try:
-            q = self.vorlese_sprecher()
+            beginn = time.monotonic()
             with q.lock:
                 q.starten(fortschritt)
                 q.eingebaute_stimme(FEST["eingebaut"], "de", fortschritt)
+                warm = getattr(q, "aufwaermen", None)
+                warm_s = warm("de", FEST["eingebaut"], fortschritt) if warm else 0.0
             self._fehler = ""
+            self.melden(f"Stimme zum Vorlesen geladen ({self.vorlese_name()}, {time.monotonic() - beginn:.0f} s, davon Aufwärmen "
+                        f"{warm_s:.0f} s) — Vorlesen kommt jetzt sofort.")
             return True
         except Exception as e:  # noqa: BLE001 — Anzeige unter Einstellungen → Allgemein
             self._fehler = str(e); self.melden(f"Stimme ließ sich nicht laden: {e}")
@@ -264,12 +320,23 @@ class SprecherWahl:
         halten“ an, das jetzt gültige Vorlesemodell laden. Das große Modell wird dann — wenn es nur noch vertont — wie üblich frei."""
         if not schnell_da() and self._bereit(self._schnell):
             self._stoppen_wenn_frei(self._schnell)
-        if self.vorladen_an and not self.bereit():
+        self.abgleichen()
+
+    def abgleichen(self) -> None:
+        """Nach jedem Umschalten (Stimme geladen halten, Vorlesen für KAI/im Chat/im Heimnetz, Modell geladen/entfernt) und jede Minute:
+        soll die Vorlesestimme gehalten werden und ist sie nicht geladen → im Hintergrund laden; soll sie nicht → frei geben."""
+        if self.halten:
+            if self.bereit() or self._vorlade_sperre.locked():
+                return
+            if self._fehler and self.uhr() - self._zuletzt < 600:   # ging eben nicht: nicht jede Minute erneut (Meldung)
+                return
             self.vorladen_im_hintergrund()
+        else:
+            self._frei_wenn_aus()
 
     def _gross_gehalten(self) -> bool:
         """Bleibt das große Modell geladen? Nur, wenn es das Vorlesemodell ist (keine schnelle Variante) und „Stimme geladen halten“ an."""
-        return self.vorladen_an and not schnell_da()
+        return self.halten and not schnell_da()
 
     def frei_geben_wenn_ruhig(self) -> bool:
         """Jede Minute: das große Modell beenden, wenn es nicht fürs Vorlesen gehalten wird und seit 15 (kleiner Mac: 5) Minuten nichts
@@ -282,7 +349,7 @@ class SprecherWahl:
             if ruhig and self._stoppen_wenn_frei(self._qwen):
                 frei = True
                 self.melden(f"Stimme (Vertonung) nach {self.freigabe_s // 60} Minuten ohne Auftrag freigegeben (Arbeitsspeicher frei).")
-        if self._bereit(self._schnell) and (not self.vorladen_an or not schnell_da()):
+        if self._bereit(self._schnell) and (not self.halten or not schnell_da()):
             with self._sperre:
                 ruhig = not self._aktiv and not self._laedt
             if ruhig and self._stoppen_wenn_frei(self._schnell):
@@ -295,7 +362,7 @@ class SprecherWahl:
         return self._frei_wenn_aus(melden=True)
 
     def _frei_wenn_aus(self, melden: bool = False) -> bool:
-        if self.vorladen_an:
+        if self.halten:
             return False
         frei = False
         with self._sperre:
@@ -352,4 +419,5 @@ class SprecherWahl:
 
 
 __all__ = ["SprecherWahl", "SprecherFehler", "STIMME_NAME", "FEST", "AUS_TEXT", "AUS_TEXT_KAI", "abweichung", "fehlt", "braucht", "vorladen_an",
+           "kai_aufgaben", "vorlesen_gebraucht", "halten", "KAI_AUFGABEN",
            "vorladen_vorgabe", "zweck_von", "schnell_da", "SCHNELL_NAME"]

@@ -478,3 +478,60 @@ def test_zertifikat_mit_langem_rechnernamen(tmp_path, monkeypatch):
     assert len(lang) > 64 and len(heimnetz._cn(lang)) == 64 and heimnetz._cn("kurz") == "kurz"
     z = heimnetz.zertifikate([lang], ["192.168.178.40"])
     assert all(p.exists() for p in map(__import__("pathlib").Path, (z["ca"], z["cert"], z["key"])))
+
+
+# ---------- 0.1.37 (Peter 2026-12-07): Vorlesen Satz für Satz, Chats mit ⋯ (Umbenennen, Löschen), Chats suchen ----------
+def test_vorlesen_satz_fuer_satz_und_aktivitaet(dienst):
+    from kai_ki.aktivitaet import Protokoll
+    from kai_ki.vorlesen import vorlese_stuecke
+    d = dienst("ohne")
+    d.protokoll = Protokoll()
+    lang = "Felchen gibt es im Bodensee. " + "Man brät sie in Butter, mit Mandeln und etwas Zitrone, bis sie goldbraun sind. " * 6
+    g = d.ablage.speichern("ohne", {"titel": "Felchen", "nachrichten": [{"role": "user", "content": "Rezept?"},
+                                                                     {"role": "assistant", "content": lang}]})
+    s = requests.Session()
+    erwartet = vorlese_stuecke(lang)
+    assert len(erwartet) >= 3 and erwartet[0] == "Felchen gibt es im Bodensee."
+    teile = []
+    for i in range(len(erwartet)):
+        r = s.post(d.basis + "/api/vorlesen", json={"gid": g["id"], "nr": 1, "teil": i}, headers=KOPF, timeout=10)
+        assert r.status_code == 200 and r.headers["X-Teile"] == str(len(erwartet)) and r.headers["X-Teil"] == str(i)
+        teile.append(dienst.sprecher.texte[-1])
+    assert teile == erwartet and set(dienst.sprecher.zwecke) == {"vorlesen"}             # Stück für Stück, gleiche Regel wie KAI
+    assert s.post(d.basis + "/api/vorlesen", json={"gid": g["id"], "nr": 1, "teil": len(erwartet)}, headers=KOPF, timeout=5).status_code == 404
+    e = d.protokoll.erledigt[0]                                                          # Aktivität: erster Ton und Gesamtdauer
+    assert e["art"] == "vorlesen_mac" and e["ok"] and e["stuecke"] == len(erwartet) and e["erster_ton_s"] is not None
+    # neu begonnen, bevor der vorige zu Ende war → der vorige gilt als gestoppt
+    s.post(d.basis + "/api/vorlesen", json={"gid": g["id"], "nr": 1, "teil": 0}, headers=KOPF, timeout=10)
+    s.post(d.basis + "/api/vorlesen", json={"gid": g["id"], "nr": 1, "teil": 0}, headers=KOPF, timeout=10)
+    assert d.protokoll.erledigt[0]["gestoppt"] is True
+
+
+def test_chats_umbenennen_und_suchen(dienst):
+    d = dienst()
+    d.zugaenge.benutzer_setzen("Familie", "geheim123")
+    fam, _ = anmelden(d, "Familie", "geheim123")
+    ev, _ = fragen(d, fam, "Hast du ein Rezept für Felchen?")
+    gid = ev[0]["gid"]
+    ev2, _ = fragen(d, fam, "Wie warm ist der See?")
+    r = fam.post(d.basis + f"/api/gespraeche/{gid}/umbenennen", json={"titel": "  Felchen   am Abend "}, headers=KOPF, timeout=5)
+    assert r.json() == {"ok": True, "titel": "Felchen am Abend"}
+    assert d.ablage.laden(d.zugaenge.pruefen("Familie", "geheim123"), gid)["titel"] == "Felchen am Abend"
+    assert fam.post(d.basis + f"/api/gespraeche/{gid}/umbenennen", json={"titel": " "}, headers=KOPF, timeout=5).status_code == 400
+    assert fam.post(d.basis + f"/api/gespraeche/{gid}/umbenennen", json={"titel": "x"}, timeout=5).status_code == 403   # ohne eigenen Kopf
+    fremd = d.ablage.speichern("ohne", {"titel": "Gast", "nachrichten": []})["id"]
+    assert fam.post(d.basis + f"/api/gespraeche/{fremd}/umbenennen", json={"titel": "x"}, headers=KOPF, timeout=5).status_code == 404
+    # Chats suchen: Titel oder Text, jedes Wort (wie in der App)
+    titel = lambda q: [g["titel"] for g in fam.get(d.basis + "/api/gespraeche", params={"q": q}, timeout=5).json()["gespraeche"]]  # noqa: E731
+    assert titel("abend") == ["Felchen am Abend"] and titel("ABEND felchen") == ["Felchen am Abend"]
+    assert len(titel("müllerin")) == 2                                                    # im Text beider Antworten
+    assert len(titel("")) == 2 and titel("gibtesnicht") == []
+
+
+def test_seite_chats_mit_mehr_menue(dienst):
+    r = requests.get(dienst().basis + "/", timeout=5)
+    t = r.text
+    assert ">+ Chat<" in t and 'placeholder="Chats suchen"' in t and ">Chats<" in t and "'⋯'" in t
+    assert "'Umbenennen'" in t and "'Löschen'" in t and "/umbenennen" in t
+    assert "Gespräch löschen<" not in t and 'id="loeschen"' not in t                    # das ⋯ ersetzt den Knopf oben
+    assert "teil: i" in t and "X-Teile" in t                                              # Satz für Satz, nächster Teil vorab
