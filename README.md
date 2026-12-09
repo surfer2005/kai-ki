@@ -30,6 +30,21 @@ ab 0.1.22 auch von **E-Mail-Postfächern** (iCloud, web.de, Outlook.com/Live, an
 Quelle liegt im KAI-Repo unter `edge/kai-ki/` und wird hierher gespiegelt. Release: Version in `kai_ki/__init__.py`
 anheben, Tag `vX.Y.Z` pushen → GitHub baut die App (macOS arm64) und legt das Release an.
 
+## Beim Anmelden starten, Ladeanzeige nur fürs eigene Modell (0.1.38)
+
+Peter 2026-12-09 (neuer Mac mini):
+
+- **„Beim Anmelden starten“** unter Einstellungen → Allgemein (Gruppe „Start“, Vorgabe aus, `kai_ki/autostart.py`): an = LaunchAgent
+  `~/Library/LaunchAgents/de.bsb.kai-ki.plist` (RunAtLoad, `/usr/bin/open -a "<Pfad der App>"`), aus = Datei gelöscht; der Zustand ist
+  die Datei, wirkt ab der nächsten Anmeldung (kein `launchctl`). Pfad = das laufende Bundle (`…/KAI KI.app`), sonst `/Applications/KAI KI.app`;
+  wird die App verschoben, berichtigt sie den Pfad beim nächsten Start. Kein SMAppService (bräuchte eine bei Apple signierte App).
+  Hinweis darunter: zusätzlich „Automatisch anmelden“ und unter Energie „Nach Stromausfall automatisch starten“ einschalten.
+- **Ladeanzeige der KAI-Verbindung** zählt nur noch die Dateien des Modells, das gerade startet (`modell_bytes`: Name + Stufe, dazu sein
+  Bildteil, auch halb geladene `*.downloadInProgress`), nicht den ganzen Modell-Ordner. Lag es schon vollständig da, gibt es keine
+  Download-Anzeige, nur „wird in den Arbeitsspeicher geladen“ (`start_stand`). Ein gleichzeitiger Download unter „Modelle auf diesem Mac“
+  ändert daran nichts; der Zähler geht nie über die Größe des eigenen Modells. Vorher: „Download 27,5 von ca. 6,6 GB (99 %)“, weil
+  nebenbei Qwen3.5 27B Q8 lud, und erst danach „bereit“.
+
 ## Vorlesen Satz für Satz, zwei Schalter, Chats (0.1.37)
 
 Peter 2026-12-07 nach der Prüfung durch seinen Chef („über 1 Minute, obwohl Vorladen eingestellt war“):

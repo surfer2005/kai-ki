@@ -22,6 +22,7 @@ from .engine import PID_CHAT, PORT_CHAT, Engine, ram_gb
 from .kai import Kai, KaiFehler, adresse_ordnen
 from . import modelle
 from . import rechner
+from . import autostart
 from .lader import ABGEBROCHEN, Lader
 from .modellliste import ModellListe
 from .engine import parallel_plaetze
@@ -244,6 +245,38 @@ STIMME_HINWEIS = ("Der Schalter gilt nur fürs <b>Vorlesen von Antworten</b> (Ch
                   "und der Schalter ist an.")
 
 
+class AutostartGruppe(QGroupBox):
+    """Einstellungen → Allgemein → „Beim Anmelden starten“ (0.1.38, Peter 2026-12-09: der Mac mini soll nach einem Neustart von selbst
+    weiterarbeiten). Schalter = LaunchAgent vorhanden (`autostart.py`), Vorgabe aus; wirkt ab der nächsten Anmeldung."""
+
+    def __init__(self):
+        super().__init__("Start")
+        r = QGridLayout(self); r.setColumnMinimumWidth(0, 200); r.setColumnStretch(1, 1); r.setHorizontalSpacing(14); r.setVerticalSpacing(10)
+        self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
+        self.schalter = Schalter("Beim Anmelden starten"); self.schalter.setChecked(autostart.ist_an())
+        self.schalter.toggled.connect(self.umschalten)
+        self.text = leise("")
+        r.addWidget(QLabel("Beim Anmelden starten"), 0, 0, Qt.AlignLeft | Qt.AlignTop)
+        r.addWidget(zeile_mit(self.schalter, self.text, dehnen=1), 0, 1)
+        self.hinweis = leise(autostart.HINWEIS)
+        r.addWidget(self.hinweis, 1, 0, 1, 2)
+        self.zeichnen()
+
+    def umschalten(self, an: bool) -> None:
+        try:
+            autostart.setzen(an)
+        except OSError as e:
+            self.text.setText(f"Ging nicht: {e}")
+            self.schalter.blockSignals(True); self.schalter.setChecked(autostart.ist_an()); self.schalter.blockSignals(False)
+            return
+        self.zeichnen()
+
+    def zeichnen(self) -> None:
+        an = autostart.ist_an()
+        self.text.setText("An: KAI KI startet nach jeder Anmeldung an diesem Mac von selbst (ab der nächsten Anmeldung)." if an else
+                          "Aus: KAI KI startet nur, wenn jemand die App öffnet.")
+
+
 class StimmeGruppe(QGroupBox):
     """Einstellungen → Allgemein → „Stimme zum Vorlesen“ (0.1.35, Klick-Dummy Version 8): die feste Stimme, der Schalter „Stimme geladen
     halten“ (an = geladen, Vorlesen sofort; aus = Speicher frei, Vorlesen von Antworten geht dann nicht — Meldung statt Wartezeit;
@@ -407,6 +440,12 @@ class Fenster(QMainWindow):
 
         # ----- Reiter Allgemein (vor dem Chat gebaut: der Chat fragt die Modell-Liste) -----
         s_allg, v_allg = reiter_seite()
+        if getattr(sys, "frozen", False):
+            try:
+                autostart.nachziehen()              # 0.1.38: App verschoben → Pfad im LaunchAgent berichtigen
+            except OSError:
+                pass
+        self.autostart = AutostartGruppe(); v_allg.addWidget(self.autostart)
         self.stimme = StimmeGruppe(self); v_allg.addWidget(self.stimme)
         gm = QGroupBox("Modelle auf diesem Mac"); vm = QVBoxLayout(gm)
         self.modellliste = ModellListe(self.lader, self.benutzt_von, self.ram)

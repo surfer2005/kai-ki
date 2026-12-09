@@ -23,6 +23,7 @@ _BEHALTEN = []          # Fenster aller Tests dieses Moduls (s. Ende der Fixture
 @pytest.fixture()
 def bauen(tmp_path, monkeypatch):
     monkeypatch.setenv("KAI_KI_ORDNER", str(tmp_path))
+    monkeypatch.setenv("KAI_KI_HEIM", str(tmp_path))          # 0.1.38: nie die echte ~/Library/LaunchAgents
     from kai_ki import einstellungen, modelle
     monkeypatch.setattr(einstellungen, "ORDNER", tmp_path)
     monkeypatch.setattr(einstellungen, "DATEI", tmp_path / "einstellungen.json")
@@ -67,6 +68,7 @@ def test_einstellungen_in_vier_reitern(bauen):
     assert chat.isAncestorOf(f.chat.modell_wahl) and chat.isAncestorOf(f.chat_vorlesen_schalter) and chat.isAncestorOf(f.chat_mikro_schalter)
     assert heim.isAncestorOf(f.heimnetz_karte)
     assert allg.isAncestorOf(f.stimme) and allg.isAncestorOf(f.modelle_karte)
+    assert allg.isAncestorOf(f.autostart)                                # 0.1.38 „Beim Anmelden starten“
     assert not f.chat.isAncestorOf(f.chat.modell_wahl)                  # nicht mehr im Chatfenster
     texte = _texte(r)
     for weg in ("KAI-Dienst", "Jan", "Chef", "Aussehen", "Stimme beim Start laden", "Chatterbox wird"):

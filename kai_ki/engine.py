@@ -139,6 +139,40 @@ def ordner_bytes(p: Path) -> int:
         return 0
 
 
+def modell_bytes(key: str, ordner: Path | None = None) -> int:
+    """0.1.38 (Peter 2026-12-09): nur die Dateien DIESES Modells im Modell-Ordner (fertige, halb geladene *.downloadInProgress und
+    sein Bildteil) — nicht den ganzen Ordner. Vorher maß die Anzeige den ganzen Ordner: lud unter „Modelle auf diesem Mac“ gleichzeitig
+    ein anderes Modell (Qwen3.5 27B Q8, 29,5 GB), stand die Verbindung auf „Download 27,5 von ca. 6,6 GB“, obwohl Qwen3.5 9B längst
+    vollständig da war. Eigenes Modell (-m): seine Datei."""
+    ordner = ordner or MODELL_ORDNER
+    eigen = eigenes_modell(key)
+    if eigen is not None:
+        try:
+            return eigen.stat().st_size if eigen.is_file() else 0
+        except OSError:
+            return 0
+    hf = (MODELLE.get(key) or {}).get("hf", "")
+    if not hf or not ordner.exists():
+        return 0
+    stueck = hf.split(":")[0].split("/")[-1].removesuffix("-GGUF").lower()
+    quant = (hf.split(":")[1] if ":" in hf else "Q4_K_M").lower()
+    summe = 0
+    try:
+        for f in ordner.rglob("*"):
+            if not f.is_file() or f.is_symlink():
+                continue
+            name, pfad = f.name.lower(), str(f).lower()
+            if stueck not in pfad or not (quant in name or "mmproj" in name):
+                continue
+            try:
+                summe += f.stat().st_size
+            except OSError:
+                pass
+    except OSError:
+        return summe
+    return summe
+
+
 def tempo_text(neu: int, erwartet: int, sekunden: float) -> str:
     """„ · 0,3 MB/s · noch ca. 4 h“ — erst nach 15 s und 10 MB, damit die Schätzung nicht springt (Peter 02.12.: die Leitung lieferte
     0,27 MB/s, die Anzeige stand bei „0,0 GB“ und niemand wusste, ob es lädt)."""
@@ -156,12 +190,22 @@ def ladestand(neu: int, erwartet: int, laedt: bool, sekunden: float) -> tuple[st
     """Text + Prozent für die Anzeige. `neu` = seit dem Start hinzugekommene Bytes im Modell-Ordner (dort liegen auch
     andere, schon geladene Modelle — die zählen nicht), `laedt` = die Größe ändert sich noch, `sekunden` seit dem Start."""
     gb = lambda b: f"{b / 1e9:.1f}".replace(".", ",")
+    if erwartet:
+        neu = min(neu, erwartet)              # 0.1.38: nie über die Größe des eigenen Modells („27,5 von ca. 6,6 GB“)
     pz = max(0, min(99, int(neu * 100 / erwartet))) if erwartet else 0
     if laedt:
         return f"Download {gb(neu)} von ca. {gb(erwartet)} GB ({pz} %){tempo_text(neu, erwartet, sekunden)}", pz
     if neu == 0 and sekunden < 20:
         return "Modell wird vorbereitet …", 0
     return "Modell wird in den Arbeitsspeicher geladen …", 99
+
+
+def start_stand(eigene_bytes: int, erwartet: int, schon_da: bool, laedt: bool, sekunden: float) -> tuple[str, int]:
+    """Anzeige beim Start eines Modells (0.1.38). `eigene_bytes` = was von DIESEM Modell im Ordner liegt (`modell_bytes`), `laedt` =
+    das ändert sich noch. Lag das Modell beim Start schon vollständig da, kein Download — nur vorbereiten/Arbeitsspeicher."""
+    if schon_da:
+        return ladestand(0, erwartet, False, sekunden)
+    return ladestand(eigene_bytes, erwartet, laedt, sekunden)
 
 
 def _laeuft(pid: int) -> bool:
@@ -284,8 +328,7 @@ def herunterladen(key: str, fortschritt=lambda text, prozent: None, halt: thread
     proc = subprocess.Popen([str(server), *quelle, "--host", "127.0.0.1", "--port", str(PORT_LADEN), "-c", "512", "-np", "1", "-ngl", "0"],
                             stdout=log, stderr=subprocess.STDOUT, env={**os.environ, "LLAMA_CACHE": str(MODELL_ORDNER)}, cwd=str(server.parent))
     erwartet = MODELLE[key].get("bytes", 0)
-    anfang = ordner_bytes(MODELL_ORDNER) - teil_bytes(MODELL_ORDNER)
-    vorher, geaendert, beginn = anfang, time.time(), time.time()
+    vorher, geaendert, beginn = modell_bytes(key), time.time(), time.time()   # 0.1.38: nur dieses Modell
     try:
         while True:
             if halt.is_set():
@@ -301,10 +344,10 @@ def herunterladen(key: str, fortschritt=lambda text, prozent: None, halt: thread
                 return                                  # Anschluss offen = Download fertig
             except requests.RequestException:
                 pass
-            jetzt_b = ordner_bytes(MODELL_ORDNER)
+            jetzt_b = modell_bytes(key)
             if jetzt_b != vorher:
                 vorher, geaendert = jetzt_b, time.time()
-            text, pz = ladestand(max(0, jetzt_b - anfang), erwartet, time.time() - geaendert < 10, time.time() - beginn)
+            text, pz = ladestand(jetzt_b, erwartet, time.time() - geaendert < 10, time.time() - beginn)
             fortschritt(text, pz)
             time.sleep(1)
     finally:
@@ -399,9 +442,11 @@ class Engine:
         atexit.register(self.stoppen)               # auch bei Cmd+Q / Absturz der Oberfläche nicht weiterlaufen lassen
         ende = time.time() + warten_s
         erwartet = MODELLE[self.modell_key].get("bytes", 0)
-        # schon angefangene Stücke (abgebrochener Download) zählen als geladen — die Anzeige beginnt nicht wieder bei 0 %
-        anfang = ordner_bytes(MODELL_ORDNER) - teil_bytes(MODELL_ORDNER)
-        vorher, geaendert, beginn = anfang, 0.0, time.time()
+        # 0.1.38: gezählt werden nur die Dateien DIESES Modells (`modell_bytes`) — ein gleichzeitiger Download unter „Modelle auf diesem
+        # Mac“ in denselben Ordner zählt nicht mit. Schon angefangene Stücke zählen als geladen (setzt fort, beginnt nicht bei 0 %);
+        # liegt das Modell schon vollständig da, gibt es gar keine Download-Anzeige, nur „wird in den Arbeitsspeicher geladen“.
+        vorher, geaendert, beginn = modell_bytes(self.modell_key), 0.0, time.time()
+        schon_da = bool(gguf_dateien(self.modell_key)) or eigenes_modell(self.modell_key) is not None
         while time.time() < ende:
             if self.proc.poll() is not None:
                 raise EngineFehler(f"Rechenprogramm beendet (Code {self.proc.returncode}) — siehe {self.log}")
@@ -410,10 +455,10 @@ class Engine:
                 if eigenes_modell(self.modell_key) is None:
                     geladen_merken(f"llm:{self.modell_key}")
                 return
-            jetzt_b = ordner_bytes(MODELL_ORDNER)
+            jetzt_b = modell_bytes(self.modell_key)
             if jetzt_b != vorher:
                 vorher, geaendert = jetzt_b, time.time()
-            fortschritt(*ladestand(max(0, jetzt_b - anfang), erwartet, time.time() - geaendert < 10, time.time() - beginn))
+            fortschritt(*start_stand(jetzt_b, erwartet, schon_da, time.time() - geaendert < 10, time.time() - beginn))
             time.sleep(2)
         raise EngineFehler("Modell wurde nicht rechtzeitig bereit")
 
