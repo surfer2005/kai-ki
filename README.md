@@ -30,6 +30,10 @@ ab 0.1.22 auch von **E-Mail-Postfächern** (iCloud, web.de, Outlook.com/Live, an
 Quelle liegt im KAI-Repo unter `edge/kai-ki/` und wird hierher gespiegelt. Release: Version in `kai_ki/__init__.py`
 anheben, Tag `vX.Y.Z` pushen → GitHub baut die App (macOS arm64) und legt das Release an.
 
+## Heimnetz-Seite: Löschen-Rückfrage als Fenster, Kopf bleibt stehen (0.1.39)
+
+Im Chat im Browser fragt „Chat löschen?“ jetzt in einem Fenster in der Mitte (Hintergrund abgedunkelt) — vorher stand die Rückfrage oben über dem Verlauf und war bei langen Chats nicht zu sehen. Der Kopf (Menü, Titel) rollt nicht mehr weg; nur der Verlauf rollt.
+
 ## Beim Anmelden starten, Ladeanzeige nur fürs eigene Modell (0.1.38)
 
 Peter 2026-12-09 (neuer Mac mini):

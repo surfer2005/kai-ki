@@ -27,7 +27,7 @@ SEITE = r"""<!doctype html>
 :root{__HELL__;--schrift:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
 @media (prefers-color-scheme: dark){:root{__DUNKEL__}}
 *{box-sizing:border-box}
-html,body{height:100%;margin:0}
+html,body{height:100%;margin:0;overflow:hidden}
 body{background:var(--bg);color:var(--text);font:14px/1.5 var(--schrift);-webkit-text-size-adjust:100%}
 button{font:inherit;color:inherit}
 input[type=checkbox]{accent-color:var(--primaer);width:16px;height:16px}
@@ -49,7 +49,7 @@ input[type=checkbox]{accent-color:var(--primaer);width:16px;height:16px}
 .login .gross{width:100%;margin-top:18px;padding:10px 14px;font-size:14px}
 .bleiben{display:flex;gap:8px;align-items:center;margin:12px 0 0;font-size:12px;color:var(--leise)}
 /* Chat */
-#chat{height:100%;display:grid;grid-template-columns:230px minmax(0,1fr)}
+#chat{height:100%;height:100dvh;display:grid;grid-template-columns:230px minmax(0,1fr)}
 .liste{background:var(--leiste);border-right:1px solid var(--linie);padding:14px 10px;display:flex;flex-direction:column;min-height:0}
 .liste .marke{font-size:15px;font-weight:700;padding:0 10px 10px}
 .liste .knopf.prim{width:100%;margin-bottom:10px}
@@ -79,8 +79,10 @@ input[type=checkbox]{accent-color:var(--primaer);width:16px;height:16px}
 .kopf{display:flex;gap:10px;align-items:flex-start}
 .kopf .titel{font-size:16px;font-weight:700;overflow-wrap:anywhere}
 .kopf .mitte{flex:1;min-width:0}
-.bestaetigen{display:flex;flex-wrap:wrap;gap:10px;align-items:center;background:var(--flaeche2);border:1px solid var(--rot);color:var(--rot);border-radius:10px;padding:8px 12px;margin:8px 0}
-.bestaetigen span{flex:1;min-width:12em}
+/* Rückfrage als Fenster in der Mitte (Peter 09.12.: oben über dem Chat verschwand sie bei langen Chats) — Hintergrund abgedunkelt */
+.bestaetigen{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:20;width:min(420px,calc(100vw - 32px));display:flex;flex-wrap:wrap;gap:10px;align-items:center;
+  background:var(--flaeche);border:1px solid var(--rot);color:var(--text);border-radius:12px;padding:16px;box-shadow:0 0 0 100vmax rgba(0,0,0,.4),0 8px 30px rgba(0,0,0,.3)}
+.bestaetigen span{flex:1 1 100%;font-weight:600}
 .knopf.rot{color:var(--rot);border-color:var(--rot)}
 #menue{display:none}
 .verlauf{flex:1;overflow-y:auto;min-height:0;padding:4px 2px 12px}
