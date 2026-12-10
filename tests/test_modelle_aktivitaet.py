@@ -420,6 +420,11 @@ def test_einstellungen_modelle_und_chat_modell(ordner, monkeypatch):
         f.ram = 64; f.auswahlen_fuellen()
         i = c.modell_wahl.findData("qwen35-35b-a3b"); assert c.modell_wahl.model().item(i).isEnabled()
         c.modell_wahl.setCurrentIndex(i); c.modell_wahl.activated.emit(i)
+        # 0.1.44: Auswahl ist erst ein Entwurf (wie unter KAI) — gilt mit „Speichern“
+        assert "chat_modell" not in f.cfg or f.cfg["chat_modell"] != "qwen35-35b-a3b"
+        assert f.chat_speichern_knopf.isEnabled() and f.chat_gespeichert.text() == "Nicht gespeichert"
+        f.chat_speichern_knopf.click()
+        assert not f.chat_speichern_knopf.isEnabled() and f.chat_speichern_knopf.text() == "✓ Gespeichert"
         assert f.cfg["chat_modell"] == "qwen35-35b-a3b" and f.chat_modell_key() == "qwen35-35b-a3b"
         e = f.chat_engine(); assert e.modell_key == "qwen35-35b-a3b" and e.port == app_modul.PORT_CHAT
         # 0.1.32: ohne Aufträge mit Tokens keine leeren Tabellen, nur Hinweis + Erklärung; Kacheln sagen „nur Chat und Lesen“
