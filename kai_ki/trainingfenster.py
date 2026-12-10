@@ -28,7 +28,7 @@ class TrainingBote(QObject):
 
 
 def _gruppe(titel: str) -> tuple[QGroupBox, QVBoxLayout]:
-    g = QGroupBox(titel); v = QVBoxLayout(g); g.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
+    g = QGroupBox(titel); v = QVBoxLayout(g); g.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Minimum)
     return g, v
 
 

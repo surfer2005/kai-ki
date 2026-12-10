@@ -216,7 +216,7 @@ def zeile_mit(*ws, dehnen: int | None = None) -> QWidget:
 def raster_gruppe(titel: str) -> tuple[QGroupBox, QGridLayout]:
     g = QGroupBox(titel)
     r = QGridLayout(g); r.setColumnMinimumWidth(0, 200); r.setColumnStretch(1, 1); r.setHorizontalSpacing(14); r.setVerticalSpacing(10)
-    g.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
+    g.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Minimum)
     return g, r
 
 
@@ -252,7 +252,7 @@ class AutostartGruppe(QGroupBox):
     def __init__(self):
         super().__init__("Start")
         r = QGridLayout(self); r.setColumnMinimumWidth(0, 200); r.setColumnStretch(1, 1); r.setHorizontalSpacing(14); r.setVerticalSpacing(10)
-        self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
+        self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Minimum)
         self.schalter = Schalter("Beim Anmelden starten"); self.schalter.setChecked(autostart.ist_an())
         self.schalter.toggled.connect(self.umschalten)
         self.text = leise("")
