@@ -455,12 +455,37 @@ def herunterladen(key: str, fortschritt=lambda text, prozent: None, halt: thread
     geladen_merken(f"llm:{key}")
 
 
+_nachpruefung = threading.Lock()
+
+
+def _nachpruefen(keys: list[str]) -> None:
+    """Vollständig vorhandene, aber noch nie per SHA-256 bestätigte Modelle einmal prüfen (0.1.43) — vorher bestätigte nur Herunterladen
+    oder Starten, ein schon daliegendes, nie gestartetes Modell (Qwen3.5 27B Q8 am Mac mini, 10.12.) fehlte deshalb in `modelle` an KAI.
+    Eine Datei mit falscher Prüfsumme bleibt unbestätigt (wird nicht gemeldet); das Ergebnis merkt sich pruefung.sha256."""
+    if not _nachpruefung.acquire(blocking=False):
+        return
+    try:
+        for k in keys:
+            try:
+                pruefung.modell_pruefen(k, MODELL_ORDNER)
+            except Exception:
+                pass
+    finally:
+        _nachpruefung.release()
+
+
 def bestaetigte_modelle() -> list[dict]:
     """Antwort-Modelle, die vollständig auf dem Mac liegen UND per Prüfsumme bestätigt sind → [{id, name}] (Lebenszeichen an KAI,
-    0.1.40). Eigene Modelle (Training) haben keine hinterlegte Prüfsumme und stehen nicht darin."""
+    0.1.40). Eigene Modelle (Training) haben keine hinterlegte Prüfsumme und stehen nicht darin. Vollständige, noch unbestätigte
+    Modelle prüft ein Hintergrund-Faden einmal nach (0.1.43) — sie erscheinen beim nächsten Lebenszeichen danach."""
     if not MODELL_ORDNER.exists():
         return []
-    return [{"id": k, "name": MODELLE[k]["name"]} for k in MODELLE if k in pruefung.QUELLEN and pruefung.bestaetigt(k, MODELL_ORDNER)]
+    da = [k for k in MODELLE if k in pruefung.QUELLEN and pruefung.vollstaendig(k, MODELL_ORDNER)]
+    ok = [k for k in da if pruefung.bestaetigt(k, MODELL_ORDNER)]
+    offen = [k for k in da if k not in ok]
+    if offen and not _nachpruefung.locked():
+        threading.Thread(target=_nachpruefen, args=(offen,), name="modelle-nachpruefen", daemon=True).start()
+    return [{"id": k, "name": MODELLE[k]["name"]} for k in ok]
 
 
 def entfernen(key: str) -> int:
