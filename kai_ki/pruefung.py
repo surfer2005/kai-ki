@@ -19,7 +19,7 @@ from . import einstellungen
 # ---------- feste Quellen der Antwort-Modelle (Stand 2026-12-09) ----------
 # Je Modell: Ablage, Revision und je Datei (SHA-256, Bytes). Reihenfolge: Modelldatei(en) zuerst, Bildteil (mmproj-…) zuletzt.
 QUELLEN = {
-    "qwen35-9b": {"repo": "unsloth/Qwen3.5-9B-GGUF", "revision": "3885219b6810b007914f3a7950a8d1b469d598a5", "dateien": {
+    "qwen35-9b": {"repo": "unsloth/Qwen3.5-9B-GGUF", "revision": "3885219b6810b007914f3a7950a8d1b469d598a5", "bild_alt": {"mmproj-BF16.gguf": ("853698ce7aa6c7ba732478bad280240969ddf7b0fcbf93900046f63903a83383", 921705024)}, "dateien": {
         "Qwen3.5-9B-Q4_K_M.gguf": ("03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8", 5680522464),
         "mmproj-F16.gguf": ("f70dc3509053962b0d0d3ee8a7eacebf5d60aa560cad78254ae8698516ae029f", 918166080),
     }},
@@ -39,15 +39,15 @@ QUELLEN = {
         "Qwen2.5-VL-3B-Instruct-Q4_K_M.gguf": ("d02fe9b69ad8cadbbd228e387667af66612c44bed29ffc8eb1e7caf9ac486c12", 1929901056),
         "mmproj-Qwen2.5-VL-3B-Instruct-Q8_0.gguf": ("980c9b2f78c04e6cff93d277ada09e768394f112d75db3b4e9dea8a69f9fb904", 844757728),
     }},
-    "qwen35-27b": {"repo": "unsloth/Qwen3.5-27B-GGUF", "revision": "3221f178a6b842d04f1fb42f1c413534adcc0a6a", "dateien": {
+    "qwen35-27b": {"repo": "unsloth/Qwen3.5-27B-GGUF", "revision": "3221f178a6b842d04f1fb42f1c413534adcc0a6a", "bild_alt": {"mmproj-BF16.gguf": ("29fe388bf3a45b981b2b38b966834f90cbabf998158d75ff1dd1b70a9f5f121c", 931145984)}, "dateien": {
         "Qwen3.5-27B-Q4_K_M.gguf": ("84b5f7f112156d63836a01a69dc3f11a6ba63b10a23b8ca7a7efaf52d5a2d806", 16740812704),
         "mmproj-F16.gguf": ("458bc46d8f275866fde5d88c9c554d9d462a6e8e3a028090d9850e17ab6a1217", 927607040),
     }},
-    "qwen35-27b-q8": {"repo": "unsloth/Qwen3.5-27B-GGUF", "revision": "3221f178a6b842d04f1fb42f1c413534adcc0a6a", "dateien": {
+    "qwen35-27b-q8": {"repo": "unsloth/Qwen3.5-27B-GGUF", "revision": "3221f178a6b842d04f1fb42f1c413534adcc0a6a", "bild_alt": {"mmproj-BF16.gguf": ("29fe388bf3a45b981b2b38b966834f90cbabf998158d75ff1dd1b70a9f5f121c", 931145984)}, "dateien": {
         "Qwen3.5-27B-Q8_0.gguf": ("6b0a101b0a86697fe11eabcc1a7db72699a9f3d4b18b6a1ac75ea3fb2c26c450", 28595763104),
         "mmproj-F16.gguf": ("458bc46d8f275866fde5d88c9c554d9d462a6e8e3a028090d9850e17ab6a1217", 927607040),
     }},
-    "qwen35-35b-a3b": {"repo": "unsloth/Qwen3.5-35B-A3B-GGUF", "revision": "bc014a17be43adabd7066b7a86075ff935c6a4e2", "dateien": {
+    "qwen35-35b-a3b": {"repo": "unsloth/Qwen3.5-35B-A3B-GGUF", "revision": "bc014a17be43adabd7066b7a86075ff935c6a4e2", "bild_alt": {"mmproj-BF16.gguf": ("abe81a7212be307a7723ab47a51a87e5c46d0622273ccb04a6a6feba18b21d63", 902822592)}, "dateien": {
         "Qwen3.5-35B-A3B-Q4_K_M.gguf": ("3b46d1066bc91cc2d613e3bc22ce691dd77e6f0d33c9060690d24ce6de494375", 22016023168),
         "mmproj-F16.gguf": ("a516ab92e8240da4734d68352bdfba84c16e830ee40010b8fac80d69c77272ff", 899283648),
     }},
@@ -158,6 +158,31 @@ def finden(key: str, datei: str, ordner: Path) -> Path | None:
     return None
 
 
+
+def dateien(key: str, ordner: Path) -> dict:
+    """Die Dateien, die für dieses Modell gelten → {datei: (sha256, bytes)}. Der Bildteil darf eine hinterlegte Alternative sein
+    („bild_alt“, gleiche Ablage + Revision, eigene Prüfsumme): ältere App-Fassungen ließen llama.cpp laden, das je nach Version
+    mmproj-BF16 statt mmproj-F16 holte (Mac mini 10.12.2026: Qwen3.5 27B Q8 lag vollständig da, galt aber als „nicht geladen“).
+    Liegt der hinterlegte Bildteil nicht in voller Größe da, eine Alternative aber schon, gilt die Alternative."""
+    q = QUELLEN[key]
+    raus = dict(q["dateien"])
+    for datei, (sha, groesse) in q["dateien"].items():
+        if not ist_bildteil(datei) or _da(key, datei, groesse, ordner):
+            continue
+        for alt, (asha, agroesse) in (q.get("bild_alt") or {}).items():
+            if _da(key, alt, agroesse, ordner):
+                raus = {(alt if d == datei else d): ((asha, agroesse) if d == datei else w) for d, w in raus.items()}
+                break
+    return raus
+
+
+def _da(key: str, datei: str, groesse: int, ordner: Path) -> bool:
+    p = finden(key, datei, ordner)
+    try:
+        return p is not None and p.stat().st_size == groesse
+    except OSError:
+        return False
+
 # ---------- Prüfen mit Zwischenspeicher ----------
 _sperre = threading.Lock()
 
@@ -225,7 +250,7 @@ def datei_pruefen(pfad: Path, soll_sha: str, soll_bytes: int, anzeige: str, fort
 
 def vollstaendig(key: str, ordner: Path) -> bool:
     """Liegen alle hinterlegten Dateien des Modells in voller Größe da? (schnell, ohne Prüfsumme)"""
-    for datei, (_sha, groesse) in QUELLEN[key]["dateien"].items():
+    for datei, (_sha, groesse) in dateien(key, ordner).items():
         p = finden(key, datei, ordner)
         try:
             if p is None or p.stat().st_size != groesse:
@@ -241,7 +266,7 @@ def bestaetigt(key: str, ordner: Path) -> bool:
     if key not in QUELLEN:
         return False
     merk = _merk_lesen()
-    for datei, (sha, groesse) in QUELLEN[key]["dateien"].items():
+    for datei, (sha, groesse) in dateien(key, ordner).items():
         p = finden(key, datei, ordner)
         if p is None:
             return False
@@ -257,10 +282,10 @@ def bestaetigt(key: str, ordner: Path) -> bool:
 
 def modell_pruefen(key: str, ordner: Path, fortschritt=lambda text, prozent: None) -> dict[str, Path]:
     """Alle Dateien eines Antwort-Modells prüfen → {datei: Pfad}. Fehlt eine oder weicht ihre Prüfsumme ab: PruefFehler."""
-    q = QUELLEN[key]
-    gesamt = sum(b for _s, b in q["dateien"].values()) or 1
+    gilt = dateien(key, ordner)
+    gesamt = sum(b for _s, b in gilt.values()) or 1
     fertig, raus = 0, {}
-    for datei, (sha, groesse) in q["dateien"].items():
+    for datei, (sha, groesse) in gilt.items():
         p = finden(key, datei, ordner)
         if p is None:
             raise PruefFehler(f"{datei} fehlt — Modell unter Einstellungen → Modelle laden")

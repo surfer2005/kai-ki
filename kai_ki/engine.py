@@ -149,9 +149,9 @@ def modell_quelle(key: str, melden=print, dateien: dict | None = None) -> list:
         if key not in pruefung.QUELLEN:
             raise EngineFehler(f"Für {MODELLE[key]['name']} ist keine geprüfte Quelle hinterlegt")
         dateien = dateien or pruefung.modell_pruefen(key, MODELL_ORDNER)
-        teile = [d for d in pruefung.QUELLEN[key]["dateien"] if not pruefung.ist_bildteil(d)]
+        teile = [d for d in dateien if not pruefung.ist_bildteil(d)]       # geprüfte Dateien, Bildteil ggf. die Alternative
         quelle = ["-m", str(dateien[teile[0]])]
-        bild = [d for d in pruefung.QUELLEN[key]["dateien"] if pruefung.ist_bildteil(d)]
+        bild = [d for d in dateien if pruefung.ist_bildteil(d)]
         if bild:
             quelle += ["--mmproj", str(dateien[bild[0]])]
         return quelle
@@ -161,9 +161,11 @@ def modell_quelle(key: str, melden=print, dateien: dict | None = None) -> list:
     bild = bildteil_suchen(MODELLE[key].get("basis", ""))
     basis = MODELLE[key].get("basis", "")
     if bild and basis in pruefung.QUELLEN:      # Bildteil des Grundmodells ebenfalls gegen die hinterlegte Prüfsumme
-        for d, (sha, groesse) in pruefung.QUELLEN[basis]["dateien"].items():
-            if pruefung.ist_bildteil(d):
-                pruefung.datei_pruefen(bild, sha, groesse, f"Bildteil {d}")
+        q = pruefung.QUELLEN[basis]
+        moeglich = {**{d: w for d, w in q["dateien"].items() if pruefung.ist_bildteil(d)}, **(q.get("bild_alt") or {})}
+        passt = [(d, w) for d, w in moeglich.items() if bild.name.endswith(d)] or list(moeglich.items())[:1]
+        for d, (sha, groesse) in passt:
+            pruefung.datei_pruefen(bild, sha, groesse, f"Bildteil {d}")
     if bild:
         quelle += ["--mmproj", str(bild)]
     else:
@@ -423,9 +425,10 @@ def herunterladen(key: str, fortschritt=lambda text, prozent: None, halt: thread
     MODELL_ORDNER.mkdir(parents=True, exist_ok=True)
     halt = halt or threading.Event()
     q = pruefung.QUELLEN[key]
-    erwartet = sum(b for _s, b in q["dateien"].values())
+    gilt = pruefung.dateien(key, MODELL_ORDNER)       # liegt ein anderer Bildteil (BF16) schon da, wird F16 nicht nachgeladen
+    erwartet = sum(b for _s, b in gilt.values())
     fertig, beginn, neu_gesamt = 0, time.time(), 0
-    for datei, (sha, groesse) in q["dateien"].items():
+    for datei, (sha, groesse) in gilt.items():
         p = pruefung.finden(key, datei, MODELL_ORDNER)
         if p is not None and p.stat().st_size == groesse:
             fertig += groesse
