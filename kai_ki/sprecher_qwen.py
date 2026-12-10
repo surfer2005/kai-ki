@@ -174,6 +174,7 @@ class QwenSprecher:
         if self.bereit():
             return
         einrichten(fortschritt)
+        gewichte_pruefen(QWEN / "hf", self.modell, nur_wenn_da=True)   # 0.1.40: feste SHA-256 (pruefung.SPRACH_QUELLEN)
         skript = QWEN / "dienst.py"
         try:                                      # zwei Sprecher (Vorlesen/Vertonen) teilen die Datei — nur schreiben, wenn sie abweicht
             alt = skript.read_text("utf-8")
@@ -206,6 +207,11 @@ class QwenSprecher:
                 self.ohne_netz = False
                 return self.starten(fortschritt)
             raise SprecherFehler(f"Sprecher {self.name} startet nicht: " + ((erste or {}).get("fehler") or _log_ende(600)))
+        try:                                      # auch was der Dienst eben selbst geladen hat, muss stimmen
+            gewichte_pruefen(QWEN / "hf", self.modell)
+        except SprecherFehler:
+            self.stoppen()
+            raise
 
     def _auftrag(self, auftrag: dict) -> dict:
         self.proc.stdin.write(json.dumps(auftrag) + "\n"); self.proc.stdin.flush()
@@ -277,3 +283,14 @@ class QwenSprecher:
                 self.proc.kill()
         self.proc = None
         self.aufgewaermt = False
+
+
+def gewichte_pruefen(hf_home, repo: str, nur_wenn_da: bool = False) -> None:
+    """Gewichte im Zwischenspeicher gegen die hinterlegte SHA-256 (0.1.40) — weicht eine ab: SprecherFehler, der Dienst läuft nicht."""
+    from . import pruefung
+    if nur_wenn_da and pruefung.hub_snapshot(hf_home, repo) is None:
+        return                                   # noch nicht geladen: der Dienst lädt, geprüft wird gleich nach dem Start
+    try:
+        pruefung.hub_pruefen(hf_home, repo)
+    except pruefung.PruefFehler as e:
+        raise SprecherFehler(f"{e} — wird nicht benutzt. Unter Einstellungen → Modelle entfernen und neu laden.") from e

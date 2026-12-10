@@ -1,9 +1,14 @@
 """Das Rechenprogramm für das Modell: llama.cpp (llama-server) läuft als Teil der App, nur auf diesem Mac (127.0.0.1).
-Beim ersten Start lädt die App das Programm (offizielle Ausgabe von github.com/ggml-org/llama.cpp, macOS arm64) und
-llama.cpp das gewählte Modell von Hugging Face. Danach läuft alles ohne Netz außer der Verbindung zu KAI."""
+Beim ersten Start lädt die App das Programm (offizielle Ausgabe von github.com/ggml-org/llama.cpp, macOS arm64) und das gewählte
+Modell von Hugging Face. Danach läuft alles ohne Netz außer der Verbindung zu KAI.
+Ab 0.1.40 (Peter 2026-12-09: „nur aus sicheren Quellen“): llama.cpp ist eine FESTE Ausgabe mit SHA-256, die Modelldateien lädt die App
+selbst aus einer festen Revision, prüft ihre SHA-256 (pruefung.py) und startet llama-server mit -m/--mmproj auf genau diese Dateien —
+weicht eine ab, startet das Modell nicht."""
+import hashlib
 import io
 import json
 import atexit
+import contextlib
 import os
 import signal
 import stat
@@ -16,7 +21,9 @@ from pathlib import Path
 
 import requests
 
+from . import pruefung
 from .einstellungen import MODELLE, ORDNER, eigenes_modell, geladen_liste, geladen_merken
+from .pruefung import PruefFehler
 
 PORT = 18737
 PID_DATEI = ORDNER / "llama-server.pid"   # Rechenprogramm dieser App — ein übrig gebliebenes wird beim Start beendet
@@ -33,26 +40,29 @@ class EngineFehler(Exception):
     pass
 
 
+def installierte_fassung() -> str:
+    """Tag der installierten llama.cpp-Ausgabe (version.txt), leer = keine/unbekannt."""
+    try:
+        return (PROGRAMM / "version.txt").read_text().strip()
+    except OSError:
+        return ""
+
+
 def server_pfad() -> Path | None:
+    """llama-server der installierten Ausgabe (Ordner „llama-<tag>“ aus dem Archiv), sonst irgendeiner im Programm-Ordner."""
+    tag = installierte_fassung()
+    if tag:
+        p = PROGRAMM / f"llama-{tag}" / "llama-server"
+        if p.is_file():
+            return p
     for p in PROGRAMM.rglob("llama-server"):
         if p.is_file():
             return p
     return None
 
 
-# Rückfall, falls GitHub nicht antwortet (Abruf-Grenze o. ä.): eine geprüfte Ausgabe (2026-11-17)
-RUECKFALL = ("b12473", "https://github.com/ggml-org/llama.cpp/releases/download/b12473/llama-b12473-bin-macos-arm64.tar.gz")
 ENDUNGEN = ("-bin-macos-arm64.tar.gz", "-bin-macos-arm64.zip")
-
-
-def ausgabe_waehlen(releases: list) -> tuple[str, str] | None:
-    """Neueste Ausgabe mit macOS-arm64-Datei → (Tag, Adresse). llama.cpp veröffentlicht seine Builds als „Vorabversion“
-    (die „neueste“ Version hat keine Dateien), früher als .zip, seit Herbst 2026 als .tar.gz — beides wird genommen."""
-    for rel in releases or []:
-        for a in rel.get("assets", []) or []:
-            if a.get("name", "").endswith(ENDUNGEN):
-                return rel.get("tag_name", "?"), a["browser_download_url"]
-    return None
+_programm_sperre = threading.Lock()
 
 
 def entpacken(daten: bytes, name: str, ziel: Path) -> None:
@@ -65,32 +75,56 @@ def entpacken(daten: bytes, name: str, ziel: Path) -> None:
             t.extractall(ziel, filter="data")       # nur innerhalb des Ziels, Verweise (libggml.dylib → …) bleiben
 
 
-def programm_laden(melden=print) -> Path:
-    """Neueste llama.cpp-Ausgabe für macOS (arm64) holen, falls noch nicht da."""
-    p = server_pfad()
-    if p:
-        return p
-    melden("Rechenprogramm (llama.cpp) wird geladen …")
-    try:
-        r = requests.get("https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=30", timeout=30,
-                         headers={"Accept": "application/vnd.github+json", "User-Agent": "KAI-KI"})
-        r.raise_for_status()
-        wahl = ausgabe_waehlen(r.json()) or RUECKFALL
-    except Exception:  # noqa: BLE001 — dann die geprüfte Ausgabe
-        wahl = RUECKFALL
-    tag, url = wahl
-    melden(f"Lade llama.cpp {tag} …")
-    d = requests.get(url, timeout=600, headers={"User-Agent": "KAI-KI"})
-    d.raise_for_status()
-    entpacken(d.content, url, PROGRAMM)
-    for f in PROGRAMM.rglob("*"):
-        if f.is_file() and not f.is_symlink() and (f.name.startswith("llama-") or f.suffix == ".dylib"):
-            f.chmod(f.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP)
-    (PROGRAMM / "version.txt").write_text(tag)
-    p = server_pfad()
-    if not p:
-        raise EngineFehler(f"llama-server fehlt in der geladenen Ausgabe {tag}")
-    return p
+def programm_pruefen(daten: bytes, soll: dict | None = None) -> None:
+    """Heruntergeladenes llama.cpp-Archiv gegen die hinterlegte SHA-256 (und Größe) prüfen — sonst PruefFehler, nichts entpacken."""
+    soll = soll or pruefung.LLAMA
+    ist = hashlib.sha256(daten).hexdigest()
+    if ist != soll["sha256"] or (soll.get("bytes") and len(daten) != soll["bytes"]):
+        raise PruefFehler(f"llama.cpp {soll['tag']}: Prüfsumme stimmt nicht (SHA-256 {ist[:12]}… statt {soll['sha256'][:12]}…) "
+                          "— wird nicht installiert")
+
+
+def braucht_neues_programm(installiert: str, soll: str | None = None) -> bool:
+    """Ist die installierte Ausgabe älter als die hinterlegte (oder unbekannt)?"""
+    return pruefung.llama_nummer(installiert) < pruefung.llama_nummer(soll or pruefung.LLAMA["tag"])
+
+
+def programm_laden(melden=print, mindest: str | None = None) -> Path:
+    """llama.cpp in der FESTEN Ausgabe (pruefung.LLAMA) bereitstellen. Ist die installierte älter (version.txt), wird die feste geladen,
+    geprüft und in einen eigenen Ordner entpackt — aufgerufen nur beim Start eines Modells bzw. Modellwechsel, nie während eines Auftrags.
+    Ein laufendes älteres Rechenprogramm stört das nicht (eigener Ordner, alte Dateien werden nur entfernt, nie überschrieben).
+    Klappt das Laden nicht (kein Netz), bleibt die installierte Ausgabe — sofern sie die Mindestfassung des Modells (`mindest`) hat."""
+    with _programm_sperre:
+        p, ist = server_pfad(), installierte_fassung()
+        if p and not braucht_neues_programm(ist):
+            return p
+        soll = pruefung.LLAMA
+        try:
+            melden(f"Rechenprogramm llama.cpp {soll['tag']} wird geladen{f' (installiert: {ist})' if p and ist else ''} …")
+            d = requests.get(soll["url"], timeout=600, headers={"User-Agent": "KAI-KI"})
+            d.raise_for_status()
+            programm_pruefen(d.content, soll)
+        except Exception as e:  # noqa: BLE001 — offline o. ä.: ältere Ausgabe weiter benutzen, wenn sie reicht
+            if p and not braucht_neues_programm(ist, mindest or ist):
+                melden(f"Hinweis: llama.cpp {soll['tag']} nicht geladen ({e}) — weiter mit {ist or 'installierter Ausgabe'}.")
+                return p
+            if isinstance(e, PruefFehler):
+                raise
+            raise EngineFehler(f"llama.cpp {soll['tag']} konnte nicht geladen werden: {e}") from e
+        entpacken(d.content, soll["url"], PROGRAMM)
+        for f in PROGRAMM.rglob("*"):
+            if f.is_file() and not f.is_symlink() and (f.name.startswith("llama-") or f.suffix == ".dylib"):
+                f.chmod(f.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP)
+        neu = PROGRAMM / f"llama-{soll['tag']}" / "llama-server"
+        if not neu.is_file():
+            raise EngineFehler(f"llama-server fehlt in der geladenen Ausgabe {soll['tag']}")
+        (PROGRAMM / "version.txt").write_text(soll["tag"])
+        import shutil
+        for alt in PROGRAMM.glob("llama-b*"):        # ältere Ausgaben weg (laufende Prozesse behalten ihre geöffneten Dateien)
+            if alt.is_dir() and alt.name != f"llama-{soll['tag']}":
+                shutil.rmtree(alt, ignore_errors=True)
+        melden(f"llama.cpp {soll['tag']} installiert (SHA-256 geprüft).")
+        return neu
 
 
 def bildteil_suchen(basis_key: str) -> Path | None:
@@ -106,15 +140,30 @@ def bildteil_suchen(basis_key: str) -> Path | None:
     return treffer[0] if treffer else None
 
 
-def modell_quelle(key: str, melden=print) -> list:
-    """Schalter für llama-server, woher das Modell kommt: Download von Hugging Face (-hf) oder eigene Datei (-m)."""
+def modell_quelle(key: str, melden=print, dateien: dict | None = None) -> list:
+    """Schalter für llama-server, woher das Modell kommt — immer eine Datei auf dem Mac (-m), nie mehr ein Download durch llama.cpp
+    (0.1.40). Modelle aus pruefung.QUELLEN: die GEPRÜFTEN Dateien (`dateien` = Ergebnis von pruefung.modell_pruefen; fehlt es, wird hier
+    geprüft) — erste Modelldatei (bei geteilten Dateien Teil 1, llama.cpp findet die übrigen daneben) + Bildteil."""
     datei = eigenes_modell(key)
     if datei is None:
-        return ["-hf", MODELLE[key]["hf"]]
+        if key not in pruefung.QUELLEN:
+            raise EngineFehler(f"Für {MODELLE[key]['name']} ist keine geprüfte Quelle hinterlegt")
+        dateien = dateien or pruefung.modell_pruefen(key, MODELL_ORDNER)
+        teile = [d for d in pruefung.QUELLEN[key]["dateien"] if not pruefung.ist_bildteil(d)]
+        quelle = ["-m", str(dateien[teile[0]])]
+        bild = [d for d in pruefung.QUELLEN[key]["dateien"] if pruefung.ist_bildteil(d)]
+        if bild:
+            quelle += ["--mmproj", str(dateien[bild[0]])]
+        return quelle
     if not datei.is_file():
         raise EngineFehler(f"Eigenes Modell fehlt: {datei} — erst im Reiter „Training“ erzeugen")
     quelle = ["-m", str(datei)]
     bild = bildteil_suchen(MODELLE[key].get("basis", ""))
+    basis = MODELLE[key].get("basis", "")
+    if bild and basis in pruefung.QUELLEN:      # Bildteil des Grundmodells ebenfalls gegen die hinterlegte Prüfsumme
+        for d, (sha, groesse) in pruefung.QUELLEN[basis]["dateien"].items():
+            if pruefung.ist_bildteil(d):
+                pruefung.datei_pruefen(bild, sha, groesse, f"Bildteil {d}")
     if bild:
         quelle += ["--mmproj", str(bild)]
     else:
@@ -291,6 +340,14 @@ def gguf_dateien(key: str) -> list[Path]:
     hf = (MODELLE.get(key) or {}).get("hf", "")
     if not hf or not MODELL_ORDNER.exists():
         return []
+    if key in pruefung.QUELLEN:                 # 0.1.40: genau die hinterlegten Dateien (Name + Ablage), nicht ähnlich benannte
+        raus = []
+        for d in pruefung.QUELLEN[key]["dateien"]:
+            if not pruefung.ist_bildteil(d):
+                f = pruefung.finden(key, d, MODELL_ORDNER)
+                if f is not None and f.stat().st_size > 0:
+                    raus.append(f)
+        return raus
     stueck = hf.split(":")[0].split("/")[-1].removesuffix("-GGUF").lower()
     quant = (hf.split(":")[1] if ":" in hf else "Q4_K_M").lower()
     raus = []
@@ -306,65 +363,114 @@ def gguf_dateien(key: str) -> list[Path]:
 
 
 def auf_dem_mac(key: str) -> bool:
-    """Liegt das Antwort-Modell auf dem Mac? Dateisuche, sonst die Merkliste (einmal fertig geladen bzw. gestartet)."""
+    """Liegt das Antwort-Modell auf dem Mac? Ab 0.1.40: ALLE hinterlegten Dateien in voller Größe (bei geteilten Dateien jeder Teil;
+    die Prüfsumme prüft erst der Start). Eigenes Modell: seine Datei."""
     if eigenes_modell(key) is not None:
         return bool(gguf_dateien(key))
+    if key in pruefung.QUELLEN:
+        return MODELL_ORDNER.exists() and pruefung.vollstaendig(key, MODELL_ORDNER)
     return bool(gguf_dateien(key)) or f"llm:{key}" in geladen_liste()
 
 
+def datei_laden(adresse: str, ziel: Path, soll_sha: str, soll_bytes: int, fortschritt=lambda bytes_da: None,
+                halt: threading.Event | None = None) -> None:
+    """Eine Datei herunterladen und dabei ihre SHA-256 rechnen. Halb Geladenes liegt als „<ziel>.downloadInProgress“ und wird beim
+    nächsten Mal fortgesetzt (Range). Stimmen Größe oder Prüfsumme am Ende nicht, wird die Datei verworfen → PruefFehler."""
+    teil = ziel.with_name(ziel.name + ".downloadInProgress")
+    ziel.parent.mkdir(parents=True, exist_ok=True)
+    h, schon = hashlib.sha256(), 0
+    if teil.exists():
+        if teil.stat().st_size > soll_bytes:
+            teil.unlink()
+        else:
+            with open(teil, "rb") as f:
+                for b in iter(lambda: f.read(8 << 20), b""):
+                    h.update(b); schon += len(b)
+    kopf = {"User-Agent": "KAI-KI"}
+    if 0 < schon < soll_bytes:
+        kopf["Range"] = f"bytes={schon}-"
+    if schon < soll_bytes:
+        try:
+            with requests.get(adresse, headers=kopf, stream=True, timeout=(30, 120)) as r:
+                if schon and r.status_code == 200:      # Server setzt nicht fort → von vorn
+                    h, schon = hashlib.sha256(), 0
+                elif r.status_code not in (200, 206):
+                    raise EngineFehler(f"Download {ziel.name}: HTTP {r.status_code}")
+                with open(teil, "ab" if schon else "wb") as f:
+                    for b in r.iter_content(1 << 20):
+                        if halt is not None and halt.is_set():
+                            raise EngineFehler("abgebrochen")
+                        f.write(b); h.update(b); schon += len(b)
+                        fortschritt(schon)
+        except requests.RequestException as e:       # Netz weg: Stück bleibt liegen, der nächste Versuch setzt fort
+            raise EngineFehler(f"Download {ziel.name} unterbrochen: {e}") from e
+    ist = h.hexdigest()
+    if schon != soll_bytes or ist != soll_sha:
+        teil.unlink(missing_ok=True)
+        raise PruefFehler(f"{ziel.name}: Prüfsumme stimmt nicht (SHA-256 {ist[:12]}…, {schon} Bytes) — verworfen, Modell wird nicht gestartet")
+    teil.replace(ziel)
+    pruefung.merken(ziel, ist)
+
+
 def herunterladen(key: str, fortschritt=lambda text, prozent: None, halt: threading.Event | None = None, melden=print) -> None:
-    """Antwort-Modell nur HERUNTERLADEN (im Hintergrund, KAI und Chat rechnen weiter): llama-server lädt mit -hf zuerst das
-    Modell und öffnet erst danach seinen Anschluss — sobald er antwortet, liegt alles da und er wird beendet. So landet die Datei
-    genau dort und so, wie llama.cpp sie beim Start erwartet."""
-    if auf_dem_mac(key):
+    """Antwort-Modell HERUNTERLADEN (im Hintergrund oder vor dem Start): jede fehlende Datei aus der festen Revision von Hugging Face
+    (pruefung.QUELLEN), beim Laden geprüft. Was schon in voller Größe da ist (auch aus früheren Versionen der App), wird nicht neu
+    geladen — geprüft wird es vor dem Start. Eigene Modelle: nichts zu laden."""
+    if eigenes_modell(key) is not None:
         return
-    quelle = modell_quelle(key, melden)
-    if quelle[0] != "-hf":
-        return
-    server = programm_laden(melden)
+    if key not in pruefung.QUELLEN:
+        raise EngineFehler(f"Für {MODELLE[key]['name']} ist keine geprüfte Quelle hinterlegt")
     MODELL_ORDNER.mkdir(parents=True, exist_ok=True)
     halt = halt or threading.Event()
-    log = open(ORDNER / "laden.log", "ab")
-    proc = subprocess.Popen([str(server), *quelle, "--host", "127.0.0.1", "--port", str(PORT_LADEN), "-c", "512", "-np", "1", "-ngl", "0"],
-                            stdout=log, stderr=subprocess.STDOUT, env={**os.environ, "LLAMA_CACHE": str(MODELL_ORDNER)}, cwd=str(server.parent))
-    erwartet = MODELLE[key].get("bytes", 0)
-    vorher, geaendert, beginn = modell_bytes(key), time.time(), time.time()   # 0.1.38: nur dieses Modell
-    try:
-        while True:
-            if halt.is_set():
-                raise EngineFehler("abgebrochen")
-            if proc.poll() is not None:
-                if gguf_dateien(key):
-                    geladen_merken(f"llm:{key}")
-                    return
-                raise EngineFehler(f"Laden abgebrochen (Code {proc.returncode}) — siehe {ORDNER / 'laden.log'}")
-            try:
-                requests.get(f"http://127.0.0.1:{PORT_LADEN}/health", timeout=2)
-                geladen_merken(f"llm:{key}")
-                return                                  # Anschluss offen = Download fertig
-            except requests.RequestException:
-                pass
-            jetzt_b = modell_bytes(key)
-            if jetzt_b != vorher:
-                vorher, geaendert = jetzt_b, time.time()
-            text, pz = ladestand(jetzt_b, erwartet, time.time() - geaendert < 10, time.time() - beginn)
-            fortschritt(text, pz)
-            time.sleep(1)
-    finally:
-        if proc.poll() is None:
-            proc.terminate()
-            try:
-                proc.wait(10)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-        log.close()
+    q = pruefung.QUELLEN[key]
+    erwartet = sum(b for _s, b in q["dateien"].values())
+    fertig, beginn, neu_gesamt = 0, time.time(), 0
+    for datei, (sha, groesse) in q["dateien"].items():
+        p = pruefung.finden(key, datei, MODELL_ORDNER)
+        if p is not None and p.stat().st_size == groesse:
+            fertig += groesse
+            continue
+        if halt.is_set():
+            raise EngineFehler("abgebrochen")
+        ziel = MODELL_ORDNER / pruefung.flach_name(key, datei)
+        letzt, anfang = [0.0], [None]
+
+        def zeigen(da, fertig=fertig):
+            if anfang[0] is None:
+                anfang[0] = da
+            if time.time() - letzt[0] < 1:
+                return
+            letzt[0] = time.time()
+            text, pz = ladestand(fertig + da, erwartet, True, 0)
+            ns = neu_gesamt + da - anfang[0]            # in dieser Sitzung geladen (Tempo), Rest = was noch fehlt
+            fortschritt(text + tempo_text(ns, max(0, erwartet - fertig - da) + ns, time.time() - beginn), pz)
+        gb = f"{groesse / 1e9:.1f}".replace(".", ",")
+        melden(f"Lade {datei} ({gb} GB) aus {q['repo']} @ {q['revision'][:8]} …")
+        datei_laden(pruefung.url(key, datei), ziel, sha, groesse, zeigen, halt)
+        neu_gesamt += groesse
+        fertig += groesse
+    geladen_merken(f"llm:{key}")
+
+
+def bestaetigte_modelle() -> list[dict]:
+    """Antwort-Modelle, die vollständig auf dem Mac liegen UND per Prüfsumme bestätigt sind → [{id, name}] (Lebenszeichen an KAI,
+    0.1.40). Eigene Modelle (Training) haben keine hinterlegte Prüfsumme und stehen nicht darin."""
+    if not MODELL_ORDNER.exists():
+        return []
+    return [{"id": k, "name": MODELLE[k]["name"]} for k in MODELLE if k in pruefung.QUELLEN and pruefung.bestaetigt(k, MODELL_ORDNER)]
 
 
 def entfernen(key: str) -> int:
     """Modelldatei(en) eines Antwort-Modells löschen (der Bildteil bleibt — andere Stufen desselben Modells nutzen ihn).
     Hugging-Face-Ablage: Verweis und die Datei dahinter. → freigegebene Bytes."""
     frei = 0
-    for f in gguf_dateien(key):
+    weg = list(gguf_dateien(key))
+    if key in pruefung.QUELLEN:                # auch halb Geladenes der App
+        weg += [MODELL_ORDNER / (pruefung.flach_name(key, d) + ".downloadInProgress") for d in pruefung.QUELLEN[key]["dateien"]
+                if not pruefung.ist_bildteil(d)]
+        weg = [f for f in weg if f.exists() or f.is_symlink()]
+    pruefung.merk_entfernen(weg)
+    for f in weg:
         ziel = f.resolve() if f.is_symlink() else f
         try:
             frei += ziel.stat().st_size
@@ -380,12 +486,67 @@ def entfernen(key: str) -> int:
 class Engine:
     def __init__(self, modell_key: str, melden=print, plaetze: int | None = None, port: int = PORT, pid_datei: Path = PID_DATEI):
         self.modell_key = modell_key if modell_key in MODELLE else next(iter(MODELLE))
+        self.standard_key = self.modell_key        # Grundeinstellung der App (0.1.40: Aufträge ohne „modell“ rechnen immer damit)
+        self._nutzung = threading.Condition()      # Modellwechsel aus KAI: laufende Aufträge zu Ende, neue warten
+        self._nutzer, self._wechselt = 0, False
         self.plaetze = plaetze or parallel_plaetze(ram_gb())
         self.port, self.pid_datei = port, pid_datei
         self._start_sperre = threading.Lock()
         self.melden = melden
         self.proc: subprocess.Popen | None = None
+        self._halt = threading.Event()             # „Anhalten“ während des Downloads vor dem Start (0.1.40)
         self.log = ORDNER / ("llama-server.log" if port == PORT else f"llama-server-{port}.log")
+
+    @contextlib.contextmanager
+    def benutzen(self, key: str | None = None, fortschritt=lambda text, prozent: None):
+        """Ein Auftrag rechnet mit Modell `key` (None = das laufende). Weicht es ab, wird gewechselt — erst wenn kein anderer Auftrag
+        mehr rechnet (auch keine parallelen Chat-Plätze mit dem alten Modell), neue warten so lange. → yield (wechsel_s).
+        Scheitert der Wechsel, startet wieder das vorige Modell und der Fehler geht an den Auftrag (0.1.40)."""
+        wechsel_s = 0.0
+        with self._nutzung:
+            while self._wechselt or (key and key != self.modell_key and self._nutzer > 0):
+                self._nutzung.wait()
+            wechseln = bool(key) and key != self.modell_key
+            if wechseln:
+                self._wechselt = True
+            else:
+                self._nutzer += 1
+        if wechseln:
+            beginn = time.time()
+            try:
+                self.wechseln(key, fortschritt)
+            except BaseException:
+                with self._nutzung:
+                    self._wechselt = False; self._nutzung.notify_all()
+                raise
+            wechsel_s = time.time() - beginn
+            with self._nutzung:
+                self._wechselt = False; self._nutzer += 1; self._nutzung.notify_all()
+        try:
+            yield wechsel_s
+        finally:
+            with self._nutzung:
+                self._nutzer -= 1; self._nutzung.notify_all()
+
+    def wechseln(self, key: str, fortschritt=lambda text, prozent: None) -> None:
+        """Rechenprogramm mit anderem Modell neu starten (nur über `benutzen`). Klappt der Start nicht, wieder das vorige."""
+        if key not in MODELLE:
+            raise EngineFehler(f"Modell {key} ist dieser App unbekannt")
+        alt = self.modell_key
+        self.melden(f"Modellwechsel: {MODELLE[alt]['name']} → {MODELLE[key]['name']} …")
+        self.stoppen()
+        self.modell_key = key
+        try:
+            self.starten(fortschritt=fortschritt, versuche=1)
+        except BaseException as e:
+            self.melden(f"Modellwechsel gescheitert ({e}) — zurück zu {MODELLE[alt]['name']}.")
+            self.stoppen()
+            self.modell_key = alt
+            try:
+                self.starten(fortschritt=fortschritt)
+            except Exception:  # noqa: BLE001 — der eigentliche Fehler geht an den Auftrag
+                pass
+            raise
 
     @property
     def modell_name(self) -> str:
@@ -405,15 +566,16 @@ class Engine:
 
     def _starten_versuche(self, warten_s: int, fortschritt, versuche: int) -> None:
         self.angehalten = False
+        self._halt = threading.Event()
         for versuch in range(1, versuche + 1):
             if self.angehalten:           # während der Pause angehalten
                 raise EngineFehler("angehalten")
             try:
                 return self._starten(warten_s, fortschritt)
-            except EngineFehler as e:
-                if versuch == versuche or "nicht rechtzeitig" in str(e) or self.angehalten:
+            except (EngineFehler, PruefFehler) as e:
+                if versuch == versuche or "nicht rechtzeitig" in str(e) or self.angehalten or isinstance(e, PruefFehler):
                     raise
-                self.stoppen(); self.angehalten = False     # eigenes Aufräumen, kein Anhalten durch den Nutzer
+                self.stoppen(); self.angehalten = False; self._halt = threading.Event()   # eigenes Aufräumen, kein Anhalten
                 fortschritt(f"Download unterbrochen – neuer Versuch {versuch + 1} von {versuche} (setzt fort) …", None)
                 time.sleep(min(60, 10 * versuch))
 
@@ -421,14 +583,22 @@ class Engine:
         if self.proc and self.proc.poll() is None and self.bereit():
             return                                  # läuft schon — und zwar unseres, mit unserem Modell
         uebrig_gebliebene_beenden(self.melden, self.port, self.pid_datei)
-        server = programm_laden(self.melden)
+        server = programm_laden(self.melden, MODELLE[self.modell_key].get("llama_min"))
         MODELL_ORDNER.mkdir(parents=True, exist_ok=True)
         umgebung = {**os.environ, "LLAMA_CACHE": str(MODELL_ORDNER)}
-        quelle = modell_quelle(self.modell_key, self.melden)
-        if quelle[0] == "-hf":
-            self.melden(f"{self.modell_name} wird geladen (beim ersten Mal {MODELLE[self.modell_key]['groesse']} Download) …")
-        else:
-            self.melden(f"{self.modell_name} wird geladen …")
+        geprueft = None
+        if eigenes_modell(self.modell_key) is None:
+            # 0.1.40: fehlende Dateien selbst laden (feste Revision), dann ALLE Dateien gegen die SHA-256 prüfen — weicht eine ab,
+            # startet das Modell nicht (PruefFehler, kein neuer Versuch). Gestartet wird mit -m auf genau die geprüften Dateien.
+            if not auf_dem_mac(self.modell_key):
+                self.melden(f"{self.modell_name} wird geladen (beim ersten Mal {MODELLE[self.modell_key]['groesse']} Download) …")
+                herunterladen(self.modell_key, fortschritt, getattr(self, "_halt", None), self.melden)
+            fortschritt("Prüfe Modelldateien (SHA-256) …", None)
+            geprueft = pruefung.modell_pruefen(self.modell_key, MODELL_ORDNER, fortschritt)
+            self.melden(f"{self.modell_name}: Prüfsummen stimmen ({pruefung.QUELLEN[self.modell_key]['repo']} @ "
+                        f"{pruefung.QUELLEN[self.modell_key]['revision'][:8]}).")
+        quelle = modell_quelle(self.modell_key, self.melden, geprueft)
+        self.melden(f"{self.modell_name} wird geladen …")
         log = open(self.log, "ab")
         if self.plaetze > 1:
             self.melden(f"{self.plaetze} Fragen gleichzeitig (Arbeitsspeicher {ram_gb() or '?'} GB)")
@@ -446,7 +616,7 @@ class Engine:
         # Mac“ in denselben Ordner zählt nicht mit. Schon angefangene Stücke zählen als geladen (setzt fort, beginnt nicht bei 0 %);
         # liegt das Modell schon vollständig da, gibt es gar keine Download-Anzeige, nur „wird in den Arbeitsspeicher geladen“.
         vorher, geaendert, beginn = modell_bytes(self.modell_key), 0.0, time.time()
-        schon_da = bool(gguf_dateien(self.modell_key)) or eigenes_modell(self.modell_key) is not None
+        schon_da = True                             # 0.1.40: Download ist vorher erledigt — hier nur noch in den Arbeitsspeicher
         while time.time() < ende:
             if self.proc.poll() is not None:
                 raise EngineFehler(f"Rechenprogramm beendet (Code {self.proc.returncode}) — siehe {self.log}")
@@ -467,6 +637,8 @@ class Engine:
 
     def stoppen(self) -> None:
         self.angehalten = True
+        if getattr(self, "_halt", None) is not None:
+            self._halt.set()
         if self.proc and self.proc.poll() is None:
             self.proc.terminate()
             try:

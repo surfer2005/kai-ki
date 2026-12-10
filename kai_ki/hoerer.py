@@ -93,6 +93,7 @@ class Hoerer:
         if self.bereit():
             return
         einrichten(fortschritt)
+        gewichte_pruefen(HOERER / "hf", MODELL, nur_wenn_da=True)   # 0.1.40: feste SHA-256 (pruefung.SPRACH_QUELLEN)
         skript = HOERER / "dienst.py"; skript.write_text(DIENST, "utf-8")
         env = {**os.environ, "HF_HOME": str(HOERER / "hf"), "TOKENIZERS_PARALLELISM": "false"}
         log = open(LOG, "a", encoding="utf-8")
@@ -110,6 +111,11 @@ class Hoerer:
         if not erste or not erste.get("bereit"):
             self.stoppen()
             raise HoererFehler("Spracherkennung startet nicht: " + _log_ende(600))
+        try:                                      # auch was der Dienst eben selbst geladen hat, muss stimmen
+            gewichte_pruefen(HOERER / "hf", MODELL)
+        except HoererFehler:
+            self.stoppen()
+            raise
 
     def hoeren(self, wav: bytes, sprache: str = "de", fortschritt=lambda t: None) -> str:
         with self.lock:
@@ -134,3 +140,14 @@ class Hoerer:
             except Exception:  # noqa: BLE001
                 self.proc.kill()
         self.proc = None
+
+
+def gewichte_pruefen(hf_home, repo: str, nur_wenn_da: bool = False) -> None:
+    """Gewichte im Zwischenspeicher gegen die hinterlegte SHA-256 (0.1.40) — weicht eine ab: HoererFehler, der Dienst läuft nicht."""
+    from . import pruefung
+    if nur_wenn_da and pruefung.hub_snapshot(hf_home, repo) is None:
+        return                                   # noch nicht geladen: der Dienst lädt, geprüft wird gleich nach dem Start
+    try:
+        pruefung.hub_pruefen(hf_home, repo)
+    except pruefung.PruefFehler as e:
+        raise HoererFehler(f"{e} — wird nicht benutzt. Unter Einstellungen → Modelle entfernen und neu laden.") from e

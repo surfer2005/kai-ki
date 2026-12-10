@@ -19,39 +19,65 @@ def ordner(tmp_path, monkeypatch):
     return tmp_path
 
 
+def _duenn(p, groesse):
+    """Datei in genau der Größe anlegen, ohne Platz zu belegen (dünn)."""
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with open(p, "wb") as f:
+        f.truncate(groesse)
+    return p
+
+
+def _soll(key, datei):
+    from kai_ki.pruefung import QUELLEN
+    return QUELLEN[key]["dateien"][datei][1]
+
+
 def test_gguf_erkennen_flach_und_hf_ablage(ordner):
+    """0.1.40: erkannt werden genau die hinterlegten Dateien (Name + Ablage) in voller Größe — flach oder Hugging-Face-Ablage."""
     m = ordner / "modelle"
     # flach (ältere llama.cpp): Qwen3.5 9B Q4_K_M + Bildteil
-    (m / "unsloth_Qwen3.5-9B-GGUF_Qwen3.5-9B-Q4_K_M.gguf").write_bytes(b"x" * 10)
-    (m / "unsloth_Qwen3.5-9B-GGUF_mmproj-F16.gguf").write_bytes(b"x" * 5)
+    _duenn(m / "unsloth_Qwen3.5-9B-GGUF_Qwen3.5-9B-Q4_K_M.gguf", _soll("qwen35-9b", "Qwen3.5-9B-Q4_K_M.gguf"))
+    _duenn(m / "unsloth_Qwen3.5-9B-GGUF_mmproj-F16.gguf", _soll("qwen35-9b", "mmproj-F16.gguf"))
     # Hugging-Face-Ablage (neuere llama.cpp): Qwen3-VL 8B Q4 als Verweis auf die Datei in blobs, Q8 nur halb geladen
-    hub = m / "models--Qwen--Qwen3-VL-8B-Instruct-GGUF"; (hub / "blobs").mkdir(parents=True); (hub / "snapshots" / "abc").mkdir(parents=True)
-    (hub / "blobs" / "b1").write_bytes(b"y" * 20)
+    hub = m / "models--Qwen--Qwen3-VL-8B-Instruct-GGUF"; (hub / "snapshots" / "abc").mkdir(parents=True)
+    q4 = _soll("qwen3vl-8b", "Qwen3VL-8B-Instruct-Q4_K_M.gguf")
+    _duenn(hub / "blobs" / "b1", q4)
+    _duenn(hub / "blobs" / "b2", _soll("qwen3vl-8b", "mmproj-Qwen3VL-8B-Instruct-Q8_0.gguf"))
     (hub / "snapshots" / "abc" / "Qwen3VL-8B-Instruct-Q4_K_M.gguf").symlink_to(hub / "blobs" / "b1")
+    (hub / "snapshots" / "abc" / "mmproj-Qwen3VL-8B-Instruct-Q8_0.gguf").symlink_to(hub / "blobs" / "b2")
     (hub / "snapshots" / "abc" / "Qwen3VL-8B-Instruct-Q8_0.gguf.downloadInProgress").write_bytes(b"z")
     assert [f.name for f in engine.gguf_dateien("qwen35-9b")] == ["unsloth_Qwen3.5-9B-GGUF_Qwen3.5-9B-Q4_K_M.gguf"]
+    assert engine.auf_dem_mac("qwen35-9b")
     assert engine.auf_dem_mac("qwen3vl-8b") and not engine.auf_dem_mac("qwen3vl-8b-q8")
     assert not engine.auf_dem_mac("qwen35-27b") and not engine.auf_dem_mac("qwen35-27b-q8")     # „27b“ ≠ „9b“, Q8 ≠ Q4
-    assert modelle.belegt_bytes("llm:qwen3vl-8b") == 20
+    assert modelle.belegt_bytes("llm:qwen3vl-8b") == q4
+    # zu klein (abgebrochen o. ä.) = nicht auf dem Mac
+    _duenn(m / "unsloth_Qwen3.5-27B-GGUF_Qwen3.5-27B-Q4_K_M.gguf", 10)
+    _duenn(m / "unsloth_Qwen3.5-27B-GGUF_mmproj-F16.gguf", _soll("qwen35-27b", "mmproj-F16.gguf"))
+    assert not engine.auf_dem_mac("qwen35-27b")
     # Entfernen: Verweis UND Datei dahinter, der Bildteil bleibt
-    assert engine.entfernen("qwen3vl-8b") == 20
+    assert engine.entfernen("qwen3vl-8b") == q4
     assert not (hub / "blobs" / "b1").exists() and not engine.auf_dem_mac("qwen3vl-8b")
-    assert engine.entfernen("qwen35-9b") == 10 and (m / "unsloth_Qwen3.5-9B-GGUF_mmproj-F16.gguf").exists()
+    assert engine.entfernen("qwen35-9b") == _soll("qwen35-9b", "Qwen3.5-9B-Q4_K_M.gguf")
+    assert (m / "unsloth_Qwen3.5-9B-GGUF_mmproj-F16.gguf").exists()
 
 
-def test_merkliste_als_rueckhalt(ordner):
-    """Erkennt die Dateisuche ein Modell nicht (andere Ablage), reicht „einmal fertig geladen/gestartet“."""
+def test_merkliste_reicht_nicht_mehr(ordner):
+    """0.1.40: „einmal geladen“ allein heißt nicht mehr „auf dem Mac“ — es zählen die hinterlegten Dateien (der Start prüft sie)."""
     assert not engine.auf_dem_mac("qwen35-9b")
     einstellungen.geladen_merken("llm:qwen35-9b")
-    assert engine.auf_dem_mac("qwen35-9b") and modelle.auf_dem_mac("llm:qwen35-9b")
+    assert not engine.auf_dem_mac("qwen35-9b") and not modelle.auf_dem_mac("llm:qwen35-9b")
     engine.entfernen("qwen35-9b")
-    assert not engine.auf_dem_mac("qwen35-9b")
+    assert "llm:qwen35-9b" not in einstellungen.geladen_liste()
     einstellungen.geladen_merken("whisper"); assert modelle.auf_dem_mac("whisper")
     modelle.entfernen("whisper"); assert "whisper" not in einstellungen.geladen_liste()
 
 
 def test_herunterladen_nichts_zu_tun_wenn_da(ordner, monkeypatch):
-    einstellungen.geladen_merken("llm:qwen35-9b")
+    m = ordner / "modelle"
+    for d, (_sha, groesse) in __import__("kai_ki.pruefung", fromlist=["x"]).QUELLEN["qwen35-9b"]["dateien"].items():
+        _duenn(m / ("unsloth_Qwen3.5-9B-GGUF_" + d), groesse)
+    monkeypatch.setattr(engine, "datei_laden", lambda *_a, **_k: pytest.fail("darf nichts laden"))
     monkeypatch.setattr(engine, "programm_laden", lambda *_a, **_k: pytest.fail("darf nichts starten"))
     engine.herunterladen("qwen35-9b")
 

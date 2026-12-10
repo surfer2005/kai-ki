@@ -6,7 +6,8 @@ from pathlib import Path
 ORDNER = Path(os.environ.get("KAI_KI_ORDNER", Path.home() / "Library" / "Application Support" / "KAI-KI"))
 DATEI = ORDNER / "einstellungen.json"
 
-# Modelle (Bildmodelle im GGUF-Format, llama.cpp lädt sie beim ersten Start von Hugging Face)
+# Modelle (Bildmodelle im GGUF-Format). Ab 0.1.40 lädt die App die Dateien selbst — feste Revision, SHA-256 geprüft (pruefung.py) —
+# und startet llama.cpp mit -m/--mmproj; „hf“ bleibt als Bezeichnung (Ablage:Stufe).
 # „bytes“ = ungefähre Downloadgröße (Modell + Bildteil mmproj) für die Fortschrittsanzeige; „args“ = zusätzliche
 # Schalter für llama-server; „denken_aus“ = Modell denkt standardmäßig erst nach (Qwen3.5) → für Belege abschalten.
 MODELLE = {
@@ -19,7 +20,7 @@ MODELLE = {
     "qwen25vl-7b": {"name": "Qwen2.5-VL 7B (bisher)", "hf": "ggml-org/Qwen2.5-VL-7B-Instruct-GGUF", "groesse": "ca. 6 GB",
                     "bytes": 5_800_000_000},   # Q4_K_M 4,68 GB + Bildteil (mmproj) 0,85–1,35 GB
     "qwen25vl-3b": {"name": "Qwen2.5-VL 3B (schneller)", "hf": "ggml-org/Qwen2.5-VL-3B-Instruct-GGUF", "groesse": "ca. 3 GB",
-                    "bytes": 3_000_000_000},   # Q4_K_M 1,93 GB + mmproj 0,84–1,34 GB
+                    "bytes": 2_780_000_000},   # Q4_K_M 1,93 GB + mmproj Q8_0 0,85 GB (0.1.40: genaue Summe)
     # Für den Mac mini (Peter 2026-12-02: „die Modelle anbieten, die auf dem Mac, der die nächsten Tage kommt, benutzt werden können“).
     # Größen von Hugging Face (unsloth, Stand 02.12.2026) inkl. Bildteil mmproj-F16; „ram“ = so viel Arbeitsspeicher braucht der Mac
     # mindestens (Modell + Zwischenspeicher der Fragen + System). Qwen3.5 122B-A10B (gut 76 GB) passt auch auf 64 GB nicht — nicht angeboten.
@@ -29,6 +30,19 @@ MODELLE = {
                       "bytes": 29_530_000_000, "ram": 48, "args": ["--reasoning", "off"], "denken_aus": True},   # 28,60 + 0,93 GB
     "qwen35-35b-a3b": {"name": "Qwen3.5 35B-A3B (groß, aber schnell)", "hf": "unsloth/Qwen3.5-35B-A3B-GGUF:Q4_K_M", "groesse": "ca. 22,9 GB",
                        "bytes": 22_920_000_000, "ram": 48, "args": ["--reasoning", "off"], "denken_aus": True},  # 22,02 + 0,90 GB
+    # 0.1.40 (Peter 2026-12-09): Testmodelle, NICHT Vorgabe. Quelle jeweils ggml-org (die Macher von llama.cpp), Apache 2.0, lesen Bilder;
+    # feste Revision + SHA-256 aller Dateien in pruefung.py. Alle drei denken von sich aus erst nach → für Belege abgeschaltet.
+    # Qwen4: braucht llama.cpp mit qwen4_moe (PR 33626, ab b13104 hier fest); die PLE-Tabelle liest llama.cpp nach Bedarf von der Platte
+    # (--lazy-mode auto, Vorgabe) — kein eigener Schalter nötig. MTP-Dateien (spekulatives Rechnen) werden nicht geladen.
+    "qwen4-35b-a3b": {"name": "Qwen4 35B-A3B (Test, neu)", "hf": "ggml-org/Qwen4-35B-A3B-GGUF:Q4_K_M", "groesse": "ca. 33,5 GB",
+                      "bytes": 33_512_032_704, "ram": 48, "args": ["--reasoning", "off"], "denken_aus": True,
+                      "llama_min": "b13104"},     # 3 Teile 10,9 MB + 27,99 GB + 4,90 GB, Bildteil Q8_0 0,61 GB
+    # Gemma 4 31B-it = Instruct-Fassung (google/gemma-4-31B-it); kleinste Q4-Fassung bei ggml-org ist Q4_0 (aus Googles QAT-Gewichten).
+    "gemma4-31b": {"name": "Gemma 4 31B (Test, Dokumente)", "hf": "ggml-org/gemma-4-31B-it-GGUF:Q4_0", "groesse": "ca. 18,8 GB",
+                   "bytes": 18_801_854_816, "ram": 32, "args": ["--reasoning", "off"], "denken_aus": True},  # 17,99 + Bildteil Q8_0 0,81 GB
+    # Qwen3.8 27B = nachtrainierte Fassung (Instruct mit Denkmodus, Qwen/Qwen3.8-27B), Bauart wie Qwen3.5 (qwen35).
+    "qwen38-27b": {"name": "Qwen3.8 27B (Test, Dokumente)", "hf": "ggml-org/Qwen3.8-27B-GGUF:Q4_K_M", "groesse": "ca. 20,0 GB",
+                   "bytes": 20_032_925_984, "ram": 32, "args": ["--reasoning", "off"], "denken_aus": True},  # 19,40 + Bildteil Q8_0 0,63 GB
 }
 # Eigenes, auf KAI nachtrainiertes Modell („Weg 3“, Ordner training/): liegt als Datei im Modell-Ordner, kein Download.
 # Erscheint in der Auswahl erst, wenn das Training (Reiter „Training“) die Datei abgelegt hat. Den Bildteil (mmproj) nimmt es vom Grundmodell.

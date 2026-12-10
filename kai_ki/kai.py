@@ -107,7 +107,13 @@ class Kai:
             return True                                     # kurz nicht erreichbar: weiterschreiben, das Ergebnis zählt
 
     def ergebnis(self, auftrag_id: int, text: str | None = None, fehler: str | None = None, dauer_ms: int | None = None,
-                 tokens_ein: int | None = None, tokens_aus: int | None = None, ton: str | None = None) -> None:
-        """ton = WAV als base64 (Auftragsart „sprechen“)."""
-        self._post("ergebnis", {"id": auftrag_id, "text": text, "fehler": fehler, "dauer_ms": dauer_ms,
-                                "tokens_ein": tokens_ein, "tokens_aus": tokens_aus, "ton": ton}, timeout=300)
+                 tokens_ein: int | None = None, tokens_aus: int | None = None, ton: str | None = None, modell: str | None = None,
+                 rechenzeit_s: float | None = None, wechsel_s: float | None = None) -> None:
+        """ton = WAV als base64 (Auftragsart „sprechen“). 0.1.40: `modell` = id des Modells, mit dem gerechnet wurde (Chat/Lesen),
+        `rechenzeit_s` = Sekunden, die das Modell gerechnet hat, `wechsel_s` = Sekunden für einen Modellwechsel vorher (sonst fehlt es)."""
+        daten = {"id": auftrag_id, "text": text, "fehler": fehler, "dauer_ms": dauer_ms, "tokens_ein": tokens_ein, "tokens_aus": tokens_aus,
+                 "ton": ton}
+        for k, v in (("modell", modell), ("rechenzeit_s", rechenzeit_s), ("wechsel_s", wechsel_s)):
+            if v is not None:
+                daten[k] = v
+        self._post("ergebnis", daten, timeout=300)

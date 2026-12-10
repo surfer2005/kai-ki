@@ -30,6 +30,29 @@ ab 0.1.22 auch von **E-Mail-Postfächern** (iCloud, web.de, Outlook.com/Live, an
 Quelle liegt im KAI-Repo unter `edge/kai-ki/` und wird hierher gespiegelt. Release: Version in `kai_ki/__init__.py`
 anheben, Tag `vX.Y.Z` pushen → GitHub baut die App (macOS arm64) und legt das Release an.
 
+## Sichere Quellen, Testmodelle, Modell aus KAI (0.1.40)
+
+Peter 2026-12-09 („Qwen 4 testen, aber nur aus sicheren Quellen“ — Modelldateien sind nicht signiert, also Herkunft + Prüfsumme):
+
+- **Feste Quellen** (`kai_ki/pruefung.py`): je Antwort-Modell Hugging-Face-Ablage, **Revision** (Commit) und je Datei **SHA-256 + Größe**
+  (aus `/api/models/<ablage>?blobs=true`), dazu die Gewichte von Stimme (Qwen3-TTS) und Mikrofon (Whisper). Die App lädt die Dateien
+  **selbst** aus genau dieser Revision (`/resolve/<revision>/<datei>`, setzt halbe Downloads fort, rechnet die SHA-256 beim Laden) und
+  startet llama-server mit `-m`/`--mmproj` auf die geprüften Dateien — llama.cpp lädt nichts mehr selbst (`-hf` kennt keine Revision).
+  Vor jedem Start wird geprüft (Zwischenspeicher `pruefsummen.json` nach Größe + Änderungszeit, damit nicht jedes Mal 30 GB gelesen
+  werden). Weicht eine Datei ab: **kein Start**, Meldung in der App und Zustand „fehler“ an KAI („Prüfsumme stimmt nicht …“). Schon
+  geladene Modelle früherer Versionen werden erkannt (flache Ablage und Hugging-Face-Ablage) und einmal geprüft.
+- **llama.cpp fest**: b13104 (enthält `qwen4_moe`), SHA-256 des macOS-arm64-Archivs hinterlegt. Ist die installierte Ausgabe älter
+  (`version.txt`), lädt die App die feste beim nächsten Start bzw. Modellwechsel (nie während eines Auftrags), prüft sie und entpackt sie
+  in einen eigenen Ordner. Ohne Netz bleibt die ältere, sofern das Modell keine Mindestfassung verlangt (`llama_min`, Qwen4: b13104).
+- **Testmodelle** (nicht Vorgabe): „Qwen4 35B-A3B (Test, neu)“ (Q4_K_M, 3 Teile + Bildteil, ca. 33,5 GB, ab 48 GB), „Gemma 4 31B (Test,
+  Dokumente)“ (Q4_0, ca. 18,8 GB, ab 32 GB), „Qwen3.8 27B (Test, Dokumente)“ (Q4_K_M, ca. 20 GB, ab 32 GB) — alle von ggml-org, lesen Bilder,
+  Denken für Belege aus.
+- **Modell aus KAI** (Einstellungen → KAI → „Modell aus KAI umschalten erlauben“, Vorgabe aus): Chat-/Leseaufträge dürfen ein Modell
+  verlangen (`modell` bzw. `optionen_json.modell`); fehlt es, rechnet immer die Grundeinstellung (der Mac bedient Produktion und Test).
+  Gewechselt wird erst, wenn kein Auftrag mehr rechnet. Schalter aus / Modell nicht da → Auftrag geht mit Fehler zurück. Ergebnis trägt
+  `modell`, `rechenzeit_s` (und `wechsel_s`), das Lebenszeichen `modell`, `modelle` (vollständig + per Prüfsumme bestätigt) und `umschalten`.
+- Prüfungen: `tests/test_pruefung.py`.
+
 ## Heimnetz-Seite: Löschen-Rückfrage als Fenster, Kopf bleibt stehen (0.1.39)
 
 Im Chat im Browser fragt „Chat löschen?“ jetzt in einem Fenster in der Mitte (Hintergrund abgedunkelt) — vorher stand die Rückfrage oben über dem Verlauf und war bei langen Chats nicht zu sehen. Der Kopf (Menü, Titel) rollt nicht mehr weg; nur der Verlauf rollt.

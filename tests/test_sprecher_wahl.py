@@ -297,7 +297,8 @@ def test_arbeiter_holt_nur_eingeschaltete_aufgaben_und_meldet_die_schalter():
     a = ar.Arbeiter(KaiAttrappe(), EngineAttrappe(), sprecher=Attrappe(), hoerer=object(), einstellung=lambda: schalter)
     a.start(); time.sleep(0.3)
     assert abgeholt and set(abgeholt) == {("lesen", "hoeren")}
-    assert hallos[-1][0] == "bereit" and hallos[-1][1] == schalter
+    assert hallos[-1][0] == "bereit" and {k: hallos[-1][1][k] for k in schalter} == schalter
+    assert hallos[-1][1]["umschalten"] is False and "modell" in hallos[-1][1]          # 0.1.40
     assert set(zwecke_gesehen) == {None}                               # Sprechen aus → keine Zwecke mitgeschickt
     for k in schalter["aufgaben"]:
         schalter["aufgaben"][k] = False

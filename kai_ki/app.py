@@ -412,6 +412,14 @@ class Fenster(QMainWindow):
         r_modell.addWidget(QLabel("Modell"), 0, 0); r_modell.addWidget(zeile_mit(self.modell, self.speichern_knopf, self.gespeichert, dehnen=2), 0, 1)
         r_modell.addWidget(leise("Lieferscheine lesen und KI-Chat beantworten. Zur Wahl steht, was unter Allgemein → „Modelle auf diesem Mac“ "
                                  "liegt; ein Wechsel gilt mit „Speichern“ (das Modell startet neu)."), 1, 1)
+        # 0.1.40 (Peter 2026-12-09): KAI darf je Auftrag ein anderes Modell verlangen (Vergleich von Testmodellen) — Vorgabe aus
+        self.umschalten_schalter = Schalter("Modell aus KAI umschalten erlauben")
+        self.umschalten_schalter.setChecked(self.umschalten_an())
+        self.umschalten_schalter.toggled.connect(self.umschalten_setzen)
+        r_modell.addWidget(QLabel("Umschalten"), 2, 0); r_modell.addWidget(self.umschalten_schalter, 2, 1)
+        r_modell.addWidget(leise("An = ein Auftrag aus KAI darf ein anderes Modell dieses Macs verlangen (vollständig geladen und per "
+                                 "Prüfsumme bestätigt); das Rechenprogramm startet dafür neu, laufende Aufträge rechnen vorher zu Ende. "
+                                 "Aufträge ohne Angabe rechnen immer mit dem Modell oben. Aus = solche Aufträge gehen mit Fehler zurück."), 3, 1)
         v_kai.addWidget(g_modell)
 
         g_aufg, r_aufg = raster_gruppe("Was dieser Mac für KAI macht")
@@ -621,12 +629,22 @@ class Fenster(QMainWindow):
         """Die fünf Schalter „Was dieser Mac für KAI macht“ (gemerkt in `kai_aufgaben`, Vorgabe alle an — Vertonen also an)."""
         return kai_aufgaben(self.cfg)
 
+    def umschalten_an(self) -> bool:
+        """„Modell aus KAI umschalten erlauben“ (0.1.40, gemerkt in `kai_modell_umschalten`, Vorgabe aus)."""
+        return self.cfg.get("kai_modell_umschalten") is True
+
+    def umschalten_setzen(self, an: bool) -> None:
+        self.cfg["kai_modell_umschalten"] = bool(an); speichern(self.cfg)
+        self.kai_melden()
+
     def kai_zusatz(self) -> dict:
         """Was jede Verbindung mit „hallo“ an KAI meldet: welche Aufgaben dieser Mac übernimmt und ob die Stimme an ist. Ab 0.1.37 je
         Zweck ein eigener Schalter (`vorlesen`, `vertonen`); `sprechen` = eines von beiden (für ein KAI, das die Zwecke nicht kennt). Ob
         Vorlesen wirklich geht, sagt weiter `stimme_an` („Stimme geladen halten“), dann meldet KAI „Stimme ausgeschaltet“."""
         a = self.aufgaben()
-        return {"aufgaben": {**a, "sprechen": a["vorlesen"] or a["vertonen"]}, "stimme_an": vorladen_an(self.cfg)}
+        # 0.1.40: `umschalten` = Schalter „Modell aus KAI umschalten erlauben“; `modell`/`modelle` ergänzt der Ablauf (Arbeiter.zusatz)
+        return {"aufgaben": {**a, "sprechen": a["vorlesen"] or a["vertonen"]}, "stimme_an": vorladen_an(self.cfg),
+                "umschalten": self.umschalten_an()}
 
     def kai_melden(self) -> None:
         """Nach dem Umschalten sofort an alle Verbindungen melden (nicht erst nach 30 s) — im Hintergrund."""

@@ -16,12 +16,23 @@ aus ist, solange ein anderer sie geladen hat. Nach einem Stück meldet er sich n
 
 Ab 0.1.37: getrennte Schalter „Vorlesen“ und „Vertonen“ (`aufgaben.vorlesen`/`.vertonen`). Kommt trotzdem ein Auftrag mit einem
 ausgeschalteten Zweck (älteres KAI ohne `zwecke`), geht sofort eine Meldung zurück. Je Sprechauftrag stehen Zweck und — falls die Stimme
-erst geladen werden musste — die Ladezeit in der Aktivität."""
+erst geladen werden musste — die Ladezeit in der Aktivität.
+
+Ab 0.1.40 (Peter 2026-12-09): Modell je Auftrag aus KAI. Chat- und Leseaufträge tragen `modell` (oberste Ebene, sonst `optionen_json`
+bzw. `optionen` → `modell`): null/fehlt/„standard“ = Grundeinstellung der App (der Mac bedient Produktion UND Test — ein Testmodell
+darf nie still echte Fragen beantworten, deshalb wird ggf. zurückgewechselt). Ein anderes Modell nur mit dem Schalter „Modell aus KAI
+umschalten erlauben“ (Einstellungen → KAI, Vorgabe aus) und wenn es vollständig auf dem Mac liegt — sonst geht der Auftrag mit klarem
+Fehler zurück, statt mit dem falschen Modell zu rechnen. Gewechselt wird erst, wenn kein anderer Auftrag mehr rechnet (Engine.benutzen).
+Das Ergebnis trägt `modell` (id) und `rechenzeit_s`; das Lebenszeichen `modell`, `modelle` (vollständig + per Prüfsumme bestätigt) und
+`umschalten`."""
 import base64
+import contextlib
+import json
 import threading
 import time
 
 from .einstellungen import MODELLE
+from . import engine as engine_modul
 from .engine import Engine, antwort_ergaenzen, chat_nachrichten
 from .kai import Kai, KaiFehler
 from .seite import texterkennung, zu_png
@@ -49,6 +60,43 @@ def zwecke_an(einstellung: dict) -> tuple:
     if a.get("vertonen", True):
         raus.append("vertonen")
     return tuple(raus)
+
+
+NICHT_ERLAUBT = "Umschalten nicht erlaubt: auf diesem Mac ist „Modell aus KAI umschalten erlauben“ aus (Einstellungen → KAI)."
+
+
+def gewuenschtes_modell(a: dict) -> str | None:
+    """Modell, das KAI für diesen Auftrag will: `modell` auf oberster Ebene, sonst in `optionen_json` (Text oder Objekt) bzw. `optionen`.
+    None = Grundeinstellung der App (auch bei „standard“)."""
+    w = (a or {}).get("modell")
+    if not w:
+        for feld in ("optionen_json", "optionen"):
+            o = (a or {}).get(feld)
+            if isinstance(o, str):
+                try:
+                    o = json.loads(o)
+                except ValueError:
+                    o = None
+            if isinstance(o, dict) and o.get("modell"):
+                w = o["modell"]
+                break
+    if not w or str(w).strip().lower() == "standard":
+        return None
+    return str(w).strip()
+
+
+def modell_entscheiden(wunsch: str | None, standard: str, erlaubt: bool, vorhanden) -> tuple[str | None, str | None]:
+    """→ (Modell, mit dem gerechnet wird; Fehler). Ohne Wunsch bzw. Wunsch = Grundeinstellung: immer die Grundeinstellung (zurück-
+    wechseln ist immer erlaubt). Sonst nur mit Schalter und wenn das Modell auf dem Mac liegt (`vorhanden(id)`)."""
+    if wunsch is None or wunsch == standard:
+        return standard, None
+    if not erlaubt:
+        return None, NICHT_ERLAUBT
+    if wunsch not in MODELLE:
+        return None, f"Modell {wunsch} ist dieser App unbekannt (KAI KI zu alt?)."
+    if not vorhanden(wunsch):
+        return None, f"Modell {MODELLE[wunsch]['name']} ({wunsch}) nicht auf diesem Mac — unter Einstellungen → Modelle laden."
+    return wunsch, None
 
 
 def aufgabe_mit_texterkennung(aufgabe: str, ocr_text: str) -> str:
@@ -81,11 +129,39 @@ class Arbeiter(threading.Thread):
         self.sprecher = sprecher or SprecherWahl({})
         self.hoerer = hoerer or Hoerer()
 
+    def zusatz(self) -> dict:
+        """Lebenszeichen-Zusatz: die Schalter der App + (0.1.40) laufendes Modell, bestätigte Modelle, Umschalten erlaubt."""
+        z = dict(self.einstellung() or {})
+        z.setdefault("umschalten", False)
+        if self.engine is not None:
+            z["modell"] = self.engine.modell_key
+            try:
+                z["modelle"] = engine_modul.bestaetigte_modelle()
+            except Exception:  # noqa: BLE001 — nie das Lebenszeichen gefährden
+                z["modelle"] = []
+        return z
+
+    def modell_fuer(self, a: dict) -> tuple[str | None, str | None]:
+        """Mit welchem Modell rechnet dieser Auftrag? → (id, Fehler)."""
+        standard = getattr(self.engine, "standard_key", None) or self.engine.modell_key
+        erlaubt = bool((self.einstellung() or {}).get("umschalten"))
+        return modell_entscheiden(gewuenschtes_modell(a), standard, erlaubt, engine_modul.auf_dem_mac)
+
+    def _mit_modell(self, key: str):
+        """Engine.benutzen, falls die Engine es kann (Attrappen in Tests: ohne Wechsel)."""
+        benutzen = getattr(self.engine, "benutzen", None)
+        if benutzen is None:
+            return contextlib.nullcontext(0.0)
+
+        def fortschritt(text, prozent=None):
+            self.status(text)
+        return benutzen(key, fortschritt)
+
     def melden_kai(self, zustand: str, fortschritt: str | None = None, prozent: int | None = None) -> None:
         """Zustand an KAI (Gerätezeile) samt den Schaltern der App; ohne Verbindung still weiter — das Laden hängt nicht an KAI."""
         self._zustand_kai = zustand
         try:
-            self.kai.hallo(MODELLE[self.engine.modell_key]["name"], zustand, fortschritt, prozent, zusatz=self.einstellung())
+            self.kai.hallo(MODELLE[self.engine.modell_key]["name"], zustand, fortschritt, prozent, zusatz=self.zusatz())
         except Exception:  # noqa: BLE001
             pass
 
@@ -119,7 +195,7 @@ class Arbeiter(threading.Thread):
                 zustand = "bereit" if arten else "ruht"       # alle Aufgaben aus: nichts abholen, aber weiter melden
                 if time.time() - letztes_hallo > 30 or zustand != war:   # liefert auch, wie viele Aufträge in KAI warten (Aktivität)
                     self._zustand_kai = zustand
-                    self.kai.hallo(MODELLE[self.engine.modell_key]["name"], zustand, zusatz=self.einstellung())
+                    self.kai.hallo(MODELLE[self.engine.modell_key]["name"], zustand, zusatz=self.zusatz())
                     letztes_hallo, war = time.time(), zustand
                 self.status(zustand)
                 if not arten:
@@ -227,8 +303,13 @@ class Arbeiter(threading.Thread):
         kai = kai or self.kai
         self.status("chattet")
         frage = next((str(m.get("content") or "") for m in reversed(a.get("nachrichten") or []) if m.get("role") == "user"), "")
-        self.begonnen({"id": a["id"], "art": "chat", "text": frage[:80], "modell": self.engine.modell_key})
         beginn, letzt, weiter, stand = time.time(), [0.0], [True], {}
+        ziel, fehler = self.modell_fuer(a)
+        self.begonnen({"id": a["id"], "art": "chat", "text": frage[:80], "modell": ziel or self.engine.modell_key})
+        if fehler:                                # 0.1.40: lieber gar nicht als mit dem falschen Modell
+            kai.ergebnis(a["id"], fehler=fehler, dauer_ms=0, modell=self.engine.modell_key)
+            self.erledigt({"id": a["id"], "dauer_s": 0, "ok": False, "fehler": fehler, "art": "chat", "modell": ziel})
+            return
 
         def zaehler(live: dict) -> None:
             stand.update(live); self.zaehlen(a["id"], live)
@@ -240,23 +321,32 @@ class Arbeiter(threading.Thread):
         try:
             ocr = texterkennung if a.get("ocr") else (lambda png: "")
             nachrichten = chat_nachrichten(a.get("nachrichten") or [], bild=lambda s: zu_png(s["data"], s.get("mime", "image/jpeg")), ocr=ocr)
-            text, ein, aus = self.engine.chat(nachrichten, int(a.get("max_tokens") or 1500), float(a.get("temperatur") or 0.3), beim_schreiben,
-                                              zaehler=zaehler)
+            with self._mit_modell(ziel) as wechsel_s:
+                t0 = time.time()
+                text, ein, aus = self.engine.chat(nachrichten, int(a.get("max_tokens") or 1500), float(a.get("temperatur") or 0.3), beim_schreiben,
+                                                  zaehler=zaehler)
+                rechen = round(time.time() - t0, 1)
             dauer = int((time.time() - beginn) * 1000)
             if weiter[0]:
-                kai.ergebnis(a["id"], text=text, dauer_ms=dauer, tokens_ein=ein, tokens_aus=aus)
+                kai.ergebnis(a["id"], text=text, dauer_ms=dauer, tokens_ein=ein, tokens_aus=aus, modell=ziel, rechenzeit_s=rechen,
+                             wechsel_s=round(wechsel_s, 1) if wechsel_s else None)
             self.erledigt({"id": a["id"], "dauer_s": dauer / 1000, "ok": True, "tokens": ein + aus, "tokens_ein": ein, "tokens_aus": aus,
-                           "art": "chat", "gestoppt": not weiter[0], "je_s": stand.get("je_s"), "modell": self.engine.modell_key})
+                           "art": "chat", "gestoppt": not weiter[0], "je_s": stand.get("je_s"), "modell": ziel})
         except KaiFehler:
             raise
         except Exception as e:  # noqa: BLE001 — Fehler an KAI melden, dort steht er im Chat
-            kai.ergebnis(a["id"], fehler=str(e)[:500], dauer_ms=int((time.time() - beginn) * 1000))
-            self.erledigt({"id": a["id"], "dauer_s": time.time() - beginn, "ok": False, "fehler": str(e), "art": "chat"})
+            kai.ergebnis(a["id"], fehler=str(e)[:500], dauer_ms=int((time.time() - beginn) * 1000), modell=ziel)
+            self.erledigt({"id": a["id"], "dauer_s": time.time() - beginn, "ok": False, "fehler": str(e), "art": "chat", "modell": ziel})
 
     def bearbeiten(self, a: dict) -> None:
         self.status("arbeitet")
-        self.begonnen({"id": a["id"], "art": "lesen", "text": "Seite lesen", "modell": self.engine.modell_key})
         beginn, stand = time.time(), {}
+        ziel, fehler = self.modell_fuer(a)
+        self.begonnen({"id": a["id"], "art": "lesen", "text": "Seite lesen", "modell": ziel or self.engine.modell_key})
+        if fehler:
+            self.kai.ergebnis(a["id"], fehler=fehler, dauer_ms=0, modell=self.engine.modell_key)
+            self.erledigt({"id": a["id"], "dauer_s": 0, "ok": False, "fehler": fehler, "art": "lesen", "modell": ziel})
+            return
 
         def zaehler(live: dict) -> None:
             stand.update(live); self.zaehlen(a["id"], live)
@@ -266,14 +356,19 @@ class Arbeiter(threading.Thread):
                 raise ValueError("Auftrag ohne Seite")
             png = zu_png(seiten[0]["data"], seiten[0].get("mime", "image/jpeg"))
             ocr = texterkennung(png) if a.get("ocr") else ""
-            text, ein, aus = self.engine.fragen(png, aufgabe_mit_texterkennung(a["aufgabe"], ocr), int(a.get("max_tokens") or 3000), zaehler=zaehler)
+            with self._mit_modell(ziel) as wechsel_s:
+                t0 = time.time()
+                text, ein, aus = self.engine.fragen(png, aufgabe_mit_texterkennung(a["aufgabe"], ocr), int(a.get("max_tokens") or 3000),
+                                                    zaehler=zaehler)
+                rechen = round(time.time() - t0, 1)
             text = antwort_ergaenzen(text, ocr)
             dauer = int((time.time() - beginn) * 1000)
-            self.kai.ergebnis(a["id"], text=text, dauer_ms=dauer, tokens_ein=ein, tokens_aus=aus)
+            self.kai.ergebnis(a["id"], text=text, dauer_ms=dauer, tokens_ein=ein, tokens_aus=aus, modell=ziel, rechenzeit_s=rechen,
+                              wechsel_s=round(wechsel_s, 1) if wechsel_s else None)
             self.erledigt({"id": a["id"], "dauer_s": dauer / 1000, "ok": True, "tokens": ein + aus, "tokens_ein": ein, "tokens_aus": aus, "art": "lesen",
-                           "je_s": stand.get("je_s"), "modell": self.engine.modell_key})
+                           "je_s": stand.get("je_s"), "modell": ziel})
         except KaiFehler:
             raise
         except Exception as e:  # noqa: BLE001 — Fehler an KAI melden, dort steht er beim Lieferschein
-            self.kai.ergebnis(a["id"], fehler=str(e)[:500], dauer_ms=int((time.time() - beginn) * 1000))
-            self.erledigt({"id": a["id"], "dauer_s": time.time() - beginn, "ok": False, "fehler": str(e), "art": "lesen"})
+            self.kai.ergebnis(a["id"], fehler=str(e)[:500], dauer_ms=int((time.time() - beginn) * 1000), modell=ziel)
+            self.erledigt({"id": a["id"], "dauer_s": time.time() - beginn, "ok": False, "fehler": str(e), "art": "lesen", "modell": ziel})

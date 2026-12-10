@@ -27,13 +27,7 @@ def test_llama_ausgabe_vorabversion_und_tar(tmp_path):
     """llama.cpp: „neueste“ Version ohne Dateien, Builds als Vorabversion mit .tar.gz (Stand 2026-11-17)."""
     import io
     import tarfile
-    from kai_ki.engine import ausgabe_waehlen, entpacken
-    rels = [{"tag_name": "b12474", "assets": []},
-            {"tag_name": "b12473", "assets": [{"name": "llama-b12473-bin-macos-x64.tar.gz", "browser_download_url": "x64"},
-                                              {"name": "llama-b12473-bin-macos-arm64.tar.gz", "browser_download_url": "arm"}]}]
-    assert ausgabe_waehlen(rels) == ("b12473", "arm")
-    assert ausgabe_waehlen([{"tag_name": "b1", "assets": [{"name": "llama-b1-bin-macos-arm64.zip", "browser_download_url": "z"}]}]) == ("b1", "z")
-    assert ausgabe_waehlen([{"tag_name": "v1.0.0", "assets": []}]) is None
+    from kai_ki.engine import entpacken      # 0.1.40: feste Ausgabe statt „neueste“ (Auswahl siehe test_pruefung.py)
     puf = io.BytesIO()
     with tarfile.open(fileobj=puf, mode="w:gz") as t:
         inhalt = b"#!/bin/sh\n"
@@ -258,8 +252,14 @@ def test_eigenes_modell(tmp_path, monkeypatch):
     ablage.mkdir(parents=True)
     (ablage / "mmproj-BF16.gguf").write_bytes(b"x"); (ablage / "mmproj-F16.gguf").write_bytes(b"x")
     (tmp_path / "Qwen_Qwen3-VL-8B-Instruct-GGUF_mmproj-F16.gguf").write_bytes(b"x")     # anderes Modell → nicht nehmen
-    assert engine.modell_quelle("kai-eigen", hinweise.append)[2:] == ["--mmproj", str(ablage / "mmproj-F16.gguf")]
-    assert engine.modell_quelle("qwen35-9b") == ["-hf", "unsloth/Qwen3.5-9B-GGUF:Q4_K_M"]
+    assert engine.bildteil_suchen("qwen35-9b") == ablage / "mmproj-F16.gguf"
+    # 0.1.40: der Bildteil des Grundmodells muss die hinterlegte Prüfsumme haben — diese Attrappe hat sie nicht
+    from kai_ki.pruefung import PruefFehler
+    with pytest.raises(PruefFehler):
+        engine.modell_quelle("kai-eigen", hinweise.append)
+    # 0.1.40: Download-Modelle starten nie mehr mit -hf, sondern mit -m/--mmproj auf geprüfte Dateien
+    q = engine.modell_quelle("qwen35-9b", dateien={"Qwen3.5-9B-Q4_K_M.gguf": tmp_path / "a.gguf", "mmproj-F16.gguf": tmp_path / "b.gguf"})
+    assert q == ["-m", str(tmp_path / "a.gguf"), "--mmproj", str(tmp_path / "b.gguf")]
 
 
 def test_parallel_plaetze_nach_arbeitsspeicher():

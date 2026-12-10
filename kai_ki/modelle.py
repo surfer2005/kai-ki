@@ -164,10 +164,12 @@ def laden(mid: str, fortschritt=lambda text, prozent: None, halt: threading.Even
         q.einrichten(melden)
         _snapshot(q.PYTHON, q.QWEN / "hf", qwen_repo(mid), fortschritt, SCHNELL_GB if mid == "qwen-schnell" else TTS_GB, halt,
                   q.QWEN / "laden.log")
+        q.gewichte_pruefen(q.QWEN / "hf", qwen_repo(mid))      # 0.1.40: feste SHA-256, sonst gilt es nicht als geladen
     elif mid == "whisper":
         from . import hoerer as h
         h.einrichten(melden)
         _snapshot(h.PYTHON, h.HOERER / "hf", h.MODELL, fortschritt, 1.6, halt, h.HOERER / "laden.log")
+        h.gewichte_pruefen(h.HOERER / "hf", h.MODELL)
     else:                                         # auch „chatterbox“: wird nicht mehr benutzt, nur noch entfernt (0.1.35)
         raise ValueError(f"Unbekanntes Modell: {mid}")
     geladen_merken(mid)

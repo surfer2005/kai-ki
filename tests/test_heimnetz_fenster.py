@@ -114,7 +114,13 @@ def test_reiter_kai_aufgaben_schalter(bauen, monkeypatch):
     assert einstellungen.laden()["kai_aufgaben"]["lesen"] is False and gemeldet[-1]["lesen"] is False
     assert f.aufgaben_stand["lesen"].text() == "aus · nimmt keine Aufträge an"
     assert f.kai_zusatz() == {"aufgaben": {"lesen": False, "chat": True, "hoeren": True, "vorlesen": True, "vertonen": True, "sprechen": True},
-                              "stimme_an": False}
+                              "stimme_an": False, "umschalten": False}
+    # 0.1.40: „Modell aus KAI umschalten erlauben“ — Vorgabe aus, gemerkt, an KAI gemeldet
+    assert not f.umschalten_schalter.isChecked()
+    f.umschalten_schalter.click(); bauen.app.processEvents()
+    assert einstellungen.laden()["kai_modell_umschalten"] is True and f.kai_zusatz()["umschalten"] is True and len(gemeldet) >= 2
+    f.umschalten_schalter.click(); bauen.app.processEvents()
+    assert f.kai_zusatz()["umschalten"] is False
     # Vorlesen und Vertonen getrennt: Vorlesen aus → KAI erfährt es, Vertonen bleibt; beide aus → auch `sprechen` aus (älteres KAI)
     monkeypatch.setattr(f, "stimme_abgleichen", lambda: None)
     f.aufgaben_schalter["vorlesen"].click(); bauen.app.processEvents()
@@ -128,7 +134,7 @@ def test_reiter_kai_aufgaben_schalter(bauen, monkeypatch):
     monkeypatch.setattr(f.sprecher_holen(), "vorladen_im_hintergrund", lambda *a, **k: None)
     f.stimme.schalter.click(); bauen.app.processEvents()
     assert "Stimme ausgeschaltet" not in f.aufgaben_stand["vorlesen"].text() and f.kai_zusatz()["stimme_an"] is True
-    for w in (f.adresse, f.code, f.modell, f.speichern_knopf, f.alles_knopf, *f.aufgaben_schalter.values()):
+    for w in (f.adresse, f.code, f.modell, f.speichern_knopf, f.alles_knopf, f.umschalten_schalter, *f.aufgaben_schalter.values()):
         assert w.height() >= w.minimumSizeHint().height(), w
 
 
