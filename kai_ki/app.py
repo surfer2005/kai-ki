@@ -409,17 +409,19 @@ class Fenster(QMainWindow):
         self.modell.activated.connect(lambda _i: self.dienst_auswahl(self.modell))
         self.speichern_knopf = QPushButton("Speichern"); primaer(self.speichern_knopf); self.speichern_knopf.clicked.connect(self.dienst_speichern)
         self.gespeichert = QLabel(""); self.gespeichert.setWordWrap(True)
-        r_modell.addWidget(QLabel("Modell"), 0, 0); r_modell.addWidget(zeile_mit(self.modell, self.speichern_knopf, self.gespeichert, dehnen=2), 0, 1)
+        # 0.1.44 (Peter 10.12.: der Text neben „Gespeichert“ hatte keinen Platz und schnitt die Hinweise an): Rückmeldung in eigener Zeile
+        r_modell.addWidget(QLabel("Modell"), 0, 0); r_modell.addWidget(zeile_mit(self.modell, self.speichern_knopf), 0, 1)
+        r_modell.addWidget(self.gespeichert, 1, 1)
         r_modell.addWidget(leise("Lieferscheine lesen und KI-Chat beantworten. Zur Wahl steht, was unter Allgemein → „Modelle auf diesem Mac“ "
-                                 "liegt; ein Wechsel gilt mit „Speichern“ (das Modell startet neu)."), 1, 1)
+                                 "liegt; ein Wechsel gilt mit „Speichern“ (das Modell startet neu)."), 2, 1)
         # 0.1.40 (Peter 2026-12-09): KAI darf je Auftrag ein anderes Modell verlangen (Vergleich von Testmodellen) — Vorgabe aus
         self.umschalten_schalter = Schalter("Modell aus KAI umschalten erlauben")
         self.umschalten_schalter.setChecked(self.umschalten_an())
         self.umschalten_schalter.toggled.connect(self.umschalten_setzen)
-        r_modell.addWidget(QLabel("Umschalten"), 2, 0); r_modell.addWidget(self.umschalten_schalter, 2, 1)
+        r_modell.addWidget(QLabel("Umschalten"), 3, 0); r_modell.addWidget(self.umschalten_schalter, 3, 1)
         r_modell.addWidget(leise("An = ein Auftrag aus KAI darf ein anderes Modell dieses Macs verlangen (vollständig geladen und per "
                                  "Prüfsumme bestätigt); das Rechenprogramm startet dafür neu, laufende Aufträge rechnen vorher zu Ende. "
-                                 "Aufträge ohne Angabe rechnen immer mit dem Modell oben. Aus = solche Aufträge gehen mit Fehler zurück."), 3, 1)
+                                 "Aufträge ohne Angabe rechnen immer mit dem Modell oben. Aus = solche Aufträge gehen mit Fehler zurück."), 4, 1)
         v_kai.addWidget(g_modell)
 
         g_aufg, r_aufg = raster_gruppe("Was dieser Mac für KAI macht")
@@ -473,16 +475,24 @@ class Fenster(QMainWindow):
         s_chat, v_chat = reiter_seite()
         g_chat, r_chat = raster_gruppe("Chat auf diesem Mac")
         r_chat.addWidget(QLabel("Antwortmodell"), 0, 0, Qt.AlignLeft | Qt.AlignTop)
-        r_chat.addWidget(zeile_mit(self.chat.modell_wahl), 0, 1)
+        # 0.1.44 (Peter 10.12.: „nach Antwortmodell auswählen auch noch einen Speichern-Button, dann wäre das gleich“) — wie unter KAI:
+        # Auswahl ist erst ein Entwurf, „Speichern“ übernimmt; „Weitere Modelle laden …“ springt wie bisher sofort zu den Modellen
+        self.chat.modell_wahl.activated.disconnect(self.chat.modell_gewaehlt)
+        self.chat.modell_wahl.activated.connect(lambda _i: self.chat_modell_auswahl())
+        self.chat_speichern_knopf = QPushButton("✓ Gespeichert"); primaer(self.chat_speichern_knopf); self.chat_speichern_knopf.setEnabled(False)
+        self.chat_speichern_knopf.clicked.connect(self.chat_modell_speichern)
+        self.chat_gespeichert = QLabel(""); self.chat_gespeichert.setWordWrap(True)
+        r_chat.addWidget(zeile_mit(self.chat.modell_wahl, self.chat_speichern_knopf), 0, 1)
+        r_chat.addWidget(self.chat_gespeichert, 1, 1)
         r_chat.addWidget(leise("Gilt auch für den Chat im Heimnetz. Ein anderes Modell als für KAI liegt zusätzlich im Arbeitsspeicher — auf einem "
-                               "Mac mit 16 GB zu eng, dann steht hier nur „Wie für KAI“."), 1, 1)
+                               "Mac mit 16 GB zu eng, dann steht hier nur „Wie für KAI“."), 2, 1)
         self.chat_vorlesen_schalter = Schalter("Vorlesen im Chat"); self.chat_vorlesen_schalter.setChecked(self.chat.vorlesen_an())
         self.chat_vorlesen_schalter.toggled.connect(lambda an: self.chat_schalter("chat_vorlesen", an))
-        r_chat.addWidget(QLabel("Vorlesen"), 2, 0); r_chat.addWidget(zeile_mit(self.chat_vorlesen_schalter, leise("„Vorlesen“ unter jeder Antwort"), dehnen=1), 2, 1)
+        r_chat.addWidget(QLabel("Vorlesen"), 3, 0); r_chat.addWidget(zeile_mit(self.chat_vorlesen_schalter, leise("„Vorlesen“ unter jeder Antwort"), dehnen=1), 3, 1)
         self.chat_mikro_schalter = Schalter("Mikrofon im Chat"); self.chat_mikro_schalter.setChecked(self.chat.mikro_an())
         self.chat_mikro_schalter.toggled.connect(lambda an: self.chat_schalter("chat_mikro", an))
-        r_chat.addWidget(QLabel("Mikrofon"), 3, 0)
-        r_chat.addWidget(zeile_mit(self.chat_mikro_schalter, leise("Frage sprechen, erkannt wird auf diesem Mac"), dehnen=1), 3, 1)
+        r_chat.addWidget(QLabel("Mikrofon"), 4, 0)
+        r_chat.addWidget(zeile_mit(self.chat_mikro_schalter, leise("Frage sprechen, erkannt wird auf diesem Mac"), dehnen=1), 4, 1)
         v_chat.addWidget(g_chat); v_chat.addStretch()
 
         # ----- Reiter Heimnetz -----
@@ -770,6 +780,20 @@ class Fenster(QMainWindow):
             self.gespeichert.setText("")
         ton(self.gespeichert, "gruen")
         self.auswahlen_fuellen(); self.modellliste.zeichnen()
+
+    # ---------- Antwortmodell des Chats: Entwurf → „Speichern“ (0.1.44, wie das Antwortmodell für KAI) ----------
+    def chat_modell_auswahl(self) -> None:
+        w = self.chat.modell_wahl
+        if w.currentData() == self.chat.WEITERE:
+            self.chat.modell_gewaehlt(); return
+        geaendert = (w.currentData() or None) != (self.cfg.get("chat_modell") or None)
+        self.chat_speichern_knopf.setText("Speichern" if geaendert else "✓ Gespeichert"); self.chat_speichern_knopf.setEnabled(geaendert)
+        self.chat_gespeichert.setText("Nicht gespeichert" if geaendert else ""); ton(self.chat_gespeichert, "gelb")
+
+    def chat_modell_speichern(self) -> None:
+        self.chat.modell_gewaehlt()
+        self.chat_speichern_knopf.setText("✓ Gespeichert"); self.chat_speichern_knopf.setEnabled(False)
+        self.chat_gespeichert.setText(f"Der Chat antwortet ab jetzt mit {self.chat.modell_wahl.currentText()}."); ton(self.chat_gespeichert, "gruen")
 
     def zu_modellen(self) -> None:
         """„Weitere … laden“: zu Einstellungen → Allgemein → Modelle auf diesem Mac."""
