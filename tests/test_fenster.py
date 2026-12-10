@@ -111,3 +111,22 @@ def test_reiter_aufraeumen_postfach(fenster):
     a.quelle_setzen("ordner"); app.processEvents()
     assert a.stapel.currentIndex() == a.seiten_index["ordner_auswahl"] and a.schritt_leisten["ordner"].isVisible()
     assert not a.schritt_leisten["postfach"].isVisible()
+
+
+def test_start_mit_eigenem_chat_modell(tmp_path, monkeypatch):
+    """0.1.40 startete nicht (AttributeError 'Fenster' has no attribute 'modellliste'), sobald unter Chat ein eigenes Modell gewählt war:
+    die Modellliste fragt beim Aufbau schon nach dem Chat-Modell (Mac mini 10.12.2026). Fenster muss mit dieser Einstellung starten."""
+    import json
+    monkeypatch.setenv("KAI_KI_ORDNER", str(tmp_path))
+    from kai_ki import einstellungen
+    monkeypatch.setattr(einstellungen, "ORDNER", tmp_path)
+    datei = tmp_path / "einstellungen.json"
+    datei.write_text(json.dumps({"chat_modell": "qwen35-27b", "modell": "qwen35-9b"}))
+    monkeypatch.setattr(einstellungen, "DATEI", datei)
+    from PySide6.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication([])
+    app.setQuitOnLastWindowClosed(False)
+    from kai_ki.app import Fenster
+    f = Fenster(); f.show(); app.processEvents()
+    assert f.chat_modell_key() == "qwen35-9b"   # das eigene Modell liegt nicht auf dem Mac → Modell des KAI-Dienstes
+    f.tray.hide(); f.hide(); f.deleteLater(); app.processEvents()

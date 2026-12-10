@@ -816,7 +816,8 @@ class Fenster(QMainWindow):
         kai = self.cfg.get("modell", VORGABE_MODELL)
         raus = [(f"Wie für KAI ({MODELLE.get(kai, {}).get('name', kai).replace(' (empfohlen)', '')})", "", True)]
         for k, m in modelle_verfuegbar().items():
-            if k == kai or not self.modellliste.da(f"llm:{k}"):
+            ml = getattr(self, "modellliste", None)
+            if k == kai or not (ml.da(f"llm:{k}") if ml is not None else modelle.auf_dem_mac(f"llm:{k}")):
                 continue
             ok = modelle.parallel_passt(kai, k, self.ram)
             raus.append((m["name"] + ("" if ok else " — zu wenig Arbeitsspeicher neben dem KAI-Modell"), k, ok))
@@ -826,7 +827,11 @@ class Fenster(QMainWindow):
         """Welches Antwort-Modell der Chat wirklich nimmt: das eigene (wenn geladen und genug Platz), sonst das des KAI-Dienstes."""
         kai = self.cfg.get("modell", VORGABE_MODELL)
         k = self.cfg.get("chat_modell") or ""
-        if k and k in modelle_verfuegbar() and self.modellliste.da(f"llm:{k}") and modelle.parallel_passt(kai, k, self.ram):
+        # 0.1.41: beim Aufbau des Fensters fragt die Modellliste schon hier nach, bevor self.modellliste steht (0.1.40 startete
+        # deshalb gar nicht, sobald unter Chat ein eigenes Modell gewählt war) — dann direkt auf dem Mac nachsehen
+        ml = getattr(self, "modellliste", None)
+        da = ml.da(f"llm:{k}") if ml is not None else (bool(k) and modelle.auf_dem_mac(f"llm:{k}"))
+        if k and k in modelle_verfuegbar() and da and modelle.parallel_passt(kai, k, self.ram):
             return k
         return kai
 
